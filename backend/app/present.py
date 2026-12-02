@@ -13,10 +13,13 @@ from app.models import (
     GapRecommendation,
     Integration,
     Membership,
+    RepurposedVariant,
+    RepurposeSession,
     ResearchReport,
     ResearchRun,
     ResearchSource,
     User,
+    VoiceProfile,
     Workspace,
 )
 
@@ -265,4 +268,71 @@ def gap_out(row: GapRecommendation, idea_title: str | None = None, opportunity_t
         "platform": row.platform,
         "reason": row.reason,
         "status": row.status,
+    }
+
+
+def voice_profile_out(profile: VoiceProfile) -> dict:
+    return {
+        "id": profile.id,
+        "user_id": profile.user_id,
+        "workspace_id": profile.workspace_id,
+        "profile_description": profile.profile_description,
+        "tone_characteristics": profile.tone_characteristics or {},
+        "writing_patterns": profile.writing_patterns or {},
+        "vocabulary_preferences": profile.vocabulary_preferences or {},
+        "sample_references": list(profile.sample_references or []),
+        "sample_count": profile.sample_count,
+        "confidence_level": profile.confidence_level,
+        "profile_version": profile.profile_version,
+        "created_at": iso(profile.created_at),
+        "updated_at": iso(profile.updated_at),
+    }
+
+
+def repurposed_variant_out(variant: RepurposedVariant) -> dict:
+    effective = variant.edited_content if variant.edited_content is not None else variant.generated_content
+    return {
+        "id": variant.id,
+        "session_id": variant.session_id,
+        "platform": variant.platform,
+        "channel_id": variant.channel_id,
+        "generated_content": variant.generated_content,
+        "edited_content": variant.edited_content,
+        "effective_content": effective,
+        "character_count": len(effective or ""),
+        "thread_posts": list(variant.thread_posts or []),
+        "evaluation": variant.evaluation or {},
+        "tone_override": variant.tone_override,
+        "version": variant.version,
+        "approval_status": variant.approval_status,
+        "approved_at": iso(variant.approved_at),
+        "buffer_submission_id": variant.buffer_submission_id,
+        "submission_status": variant.submission_status,
+        "submission_error": variant.submission_error,
+        "created_at": iso(variant.created_at),
+        "updated_at": iso(variant.updated_at),
+    }
+
+
+def repurpose_session_out(session: RepurposeSession) -> dict:
+    return {
+        "id": session.id,
+        "user_id": session.user_id,
+        "workspace_id": session.workspace_id,
+        "source_type": session.source_type,
+        "source_buffer_post_id": session.source_buffer_post_id,
+        "source_channel_id": session.source_channel_id,
+        "source_platform": session.source_platform,
+        "source_channel_name": session.source_channel_name,
+        "source_published_at": iso(session.source_published_at),
+        "original_content": session.original_content,
+        "source_media": list(session.source_media or []),
+        "source_engagement": session.source_engagement,
+        "selected_platforms": list(session.selected_platforms or []),
+        "analysis": session.analysis or {},
+        "status": session.status,
+        "error": session.error,
+        "variants": [repurposed_variant_out(v) for v in session.variants],
+        "created_at": iso(session.created_at),
+        "updated_at": iso(session.updated_at),
     }

@@ -212,3 +212,59 @@ class ActiveBrand(BaseModel):
 class DecisionIn(BaseModel):
     decision: Literal["approved", "needs_review", "archived"]
     note: str = ""
+
+
+RepurposePlatform = Literal["linkedin", "x", "threads", "bluesky"]
+
+
+class VoiceProfileRebuildIn(BaseModel):
+    samples: list[str] = Field(default_factory=list)
+    use_buffer_history: bool = True
+
+
+class VoiceProfilePatch(BaseModel):
+    profile_description: str | None = None
+    tone_characteristics: dict | None = None
+    writing_patterns: dict | None = None
+    vocabulary_preferences: dict | None = None
+    sample_references: list[str] | None = None
+
+
+class RepurposeSessionCreate(BaseModel):
+    source_type: Literal["buffer", "manual"] = "buffer"
+    source_buffer_post_id: str | None = None
+    source_channel_id: str | None = None
+    source_platform: str = ""
+    source_channel_name: str = ""
+    source_published_at: datetime | None = None
+    original_content: str = Field(min_length=5, max_length=20000)
+    source_media: list[dict] = Field(default_factory=list)
+    source_engagement: dict | None = None
+    selected_platforms: list[RepurposePlatform] = Field(min_length=1)
+
+
+class RepurposePlatformsIn(BaseModel):
+    selected_platforms: list[RepurposePlatform] = Field(min_length=1)
+
+
+class VariantEditIn(BaseModel):
+    content: str = Field(min_length=1, max_length=20000)
+    thread_posts: list[str] | None = None
+    channel_id: str | None = None
+
+
+class VariantRegenerateIn(BaseModel):
+    tone_override: str | None = None
+    approach: str | None = None
+
+
+class VariantApproveIn(BaseModel):
+    approved: bool = True
+
+
+class RepurposeSubmitIn(BaseModel):
+    variant_ids: list[str] | None = None
+    action: Literal["draft", "schedule"] = "schedule"
+    confirm_schedule: bool = True
+    due_at: datetime | None = None
+    channel_overrides: dict[str, str] = Field(default_factory=dict)

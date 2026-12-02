@@ -4,7 +4,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.api import auth, brands, buffer, ideas, research, workspaces
+from app.api import auth, brands, buffer, ideas, repurpose, research, workspaces
 from app.buffer.client import BufferAuthError, BufferError, BufferRateLimitError
 from app.config import settings
 from app.logging_config import configure_logging
@@ -32,6 +32,7 @@ app.include_router(brands.router, prefix="/api/v1")
 app.include_router(research.router, prefix="/api/v1")
 app.include_router(ideas.router, prefix="/api/v1")
 app.include_router(buffer.router, prefix="/api/v1")
+app.include_router(repurpose.router, prefix="/api/v1")
 
 
 @app.get("/api/v1/health")

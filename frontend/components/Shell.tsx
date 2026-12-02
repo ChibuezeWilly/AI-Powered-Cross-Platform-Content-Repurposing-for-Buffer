@@ -10,6 +10,7 @@ const links = [
   { href: "/brand", label: "Brand" },
   { href: "/research", label: "Research" },
   { href: "/ideas", label: "Ideas" },
+  { href: "/repurpose", label: "Repurpose" },
   { href: "/buffer", label: "Buffer" },
 ];
 

@@ -121,45 +121,72 @@ class BufferClient:
         return data.get("channels") or []
 
     def scheduled_posts(self, organization_id: str) -> list[dict]:
+        return self.posts(organization_id, statuses=["scheduled"])
+
+    def posts(self, organization_id: str, statuses: list[str] | None = None, limit: int = 50) -> list[dict]:
         posts: list[dict] = []
         cursor = None
+        allowed = [s for s in (statuses or ["sent", "scheduled", "draft"]) if s in {"sent", "scheduled", "draft", "needsApproval", "error"}]
+        if not allowed:
+            allowed = ["sent", "scheduled", "draft"]
+        status_list = ", ".join(allowed)
+        page_size = max(1, min(limit, 50))
         for _ in range(5):
             after = f', after: {gql_string(cursor)}' if cursor else ""
-            query = f"""
+            rich_query = f"""
             query {{
               posts(
-                first: 50
+                first: {page_size}
                 {after}
                 input: {{
                   organizationId: {gql_string(organization_id)}
-                  filter: {{ status: [scheduled] }}
-                  sort: [{{ field: dueAt, direction: asc }}]
+                  filter: {{ status: [{status_list}] }}
+                  sort: [{{ field: dueAt, direction: desc }}]
                 }}
               ) {{
-                edges {{ node {{ id text dueAt channelId status }} }}
+                edges {{
+                  node {{
+                    id
+                    text
+                    dueAt
+                    sentAt
+                    createdAt
+                    channelId
+                    status
+                    assets {{ id mimeType source thumbnail }}
+                  }}
+                }}
                 pageInfo {{ hasNextPage endCursor }}
               }}
             }}
             """
             try:
-                data = self.execute(query).get("posts") or {}
+                data = self.execute(rich_query).get("posts") or {}
             except BufferError as exc:
                 if isinstance(exc, BufferAuthError):
                     raise
-                data = self.execute(
-                    f"""
-                    query {{
-                      posts(first: 50, input: {{ organizationId: {gql_string(organization_id)}, filter: {{ status: [scheduled] }} }}) {{
-                        edges {{ node {{ id text dueAt channelId status }} }}
-                        pageInfo {{ hasNextPage endCursor }}
-                      }}
+                fallback_query = f"""
+                query {{
+                  posts(
+                    first: {page_size}
+                    {after}
+                    input: {{
+                      organizationId: {gql_string(organization_id)}
+                      filter: {{ status: [{status_list}] }}
                     }}
-                    """
-                ).get("posts") or {}
+                  ) {{
+                    edges {{ node {{ id text dueAt channelId status }} }}
+                    pageInfo {{ hasNextPage endCursor }}
+                  }}
+                }}
+                """
+                data = self.execute(fallback_query).get("posts") or {}
             for edge in data.get("edges") or []:
                 node = edge.get("node") or {}
                 if node:
                     posts.append(node)
+                    if len(posts) >= limit:
+                        return posts
             page = data.get("pageInfo") or {}
             if not page.get("hasNextPage") or not page.get("endCursor"):
                 break

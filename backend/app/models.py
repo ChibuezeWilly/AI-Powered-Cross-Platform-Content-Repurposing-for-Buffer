@@ -415,3 +415,81 @@ class OAuthState(Base):
     verifier_blob: Mapped[str] = mapped_column(Text)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class VoiceProfile(Base):
+    __tablename__ = "voice_profiles"
+    __table_args__ = (UniqueConstraint("workspace_id", "user_id", name="uq_voice_profile_user"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    profile_description: Mapped[str] = mapped_column(Text, default="")
+    tone_characteristics: Mapped[dict] = mapped_column(JSON, default=dict)
+    writing_patterns: Mapped[dict] = mapped_column(JSON, default=dict)
+    vocabulary_preferences: Mapped[dict] = mapped_column(JSON, default=dict)
+    sample_references: Mapped[list] = mapped_column(JSON, default=list)
+    sample_count: Mapped[int] = mapped_column(Integer, default=0)
+    confidence_level: Mapped[str] = mapped_column(String(32), default="insufficient")
+    profile_version: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class RepurposeSession(Base):
+    __tablename__ = "repurpose_sessions"
+    __table_args__ = (Index("ix_repurpose_user_created", "workspace_id", "user_id", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    source_type: Mapped[str] = mapped_column(String(32), default="buffer")
+    source_buffer_post_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    source_channel_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    source_platform: Mapped[str] = mapped_column(String(32), default="")
+    source_channel_name: Mapped[str] = mapped_column(String(300), default="")
+    source_published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    original_content: Mapped[str] = mapped_column(Text, default="")
+    source_media: Mapped[list] = mapped_column(JSON, default=list)
+    source_engagement: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    selected_platforms: Mapped[list] = mapped_column(JSON, default=list)
+    analysis: Mapped[dict] = mapped_column(JSON, default=dict)
+    status: Mapped[str] = mapped_column(String(32), default="analyzing")
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    variants: Mapped[list["RepurposedVariant"]] = relationship(
+        back_populates="session",
+        cascade="all, delete-orphan",
+        order_by="RepurposedVariant.created_at",
+    )
+
+
+class RepurposedVariant(Base):
+    __tablename__ = "repurposed_variants"
+    __table_args__ = (UniqueConstraint("session_id", "platform", name="uq_repurpose_session_platform"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    session_id: Mapped[str] = mapped_column(ForeignKey("repurpose_sessions.id", ondelete="CASCADE"), index=True)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    platform: Mapped[str] = mapped_column(String(32))
+    channel_id: Mapped[str | None] = mapped_column(ForeignKey("buffer_channels.id", ondelete="SET NULL"), nullable=True)
+    generated_content: Mapped[str] = mapped_column(Text, default="")
+    edited_content: Mapped[str | None] = mapped_column(Text, nullable=True)
+    thread_posts: Mapped[list] = mapped_column(JSON, default=list)
+    evaluation: Mapped[dict] = mapped_column(JSON, default=dict)
+    tone_override: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    approval_status: Mapped[str] = mapped_column(String(32), default="pending")
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    approved_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    idempotency_key: Mapped[str] = mapped_column(String(120), unique=True)
+    buffer_submission_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    submission_status: Mapped[str] = mapped_column(String(32), default="not_submitted")
+    submission_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    submission_response: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    session: Mapped[RepurposeSession] = relationship(back_populates="variants")
