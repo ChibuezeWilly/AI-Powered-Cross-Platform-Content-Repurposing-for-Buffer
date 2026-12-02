@@ -1,0 +1,16 @@
+node_modules/
+.next/
+dist/
+__pycache__/
+.pytest_cache/
+.venv/
+venv/
+*.pyc
+.env
+*.db
+.coverage
+htmlcov/
+.DS_Store
+*.tsbuildinfo
+next-env.d.ts
+agent-tools/

@@ -1,0 +1,268 @@
+from datetime import datetime
+
+from app.security import decrypt_json
+
+from app.models import (
+    BrandProfile,
+    BufferChannel,
+    BufferOrganization,
+    BufferSyncRecord,
+    ContentDraft,
+    ContentIdea,
+    ContentOpportunity,
+    GapRecommendation,
+    Integration,
+    Membership,
+    ResearchReport,
+    ResearchRun,
+    ResearchSource,
+    User,
+    Workspace,
+)
+
+
+def iso(value: datetime | None) -> str | None:
+    if value is None:
+        return None
+    return value.isoformat()
+
+
+def user_out(user: User) -> dict:
+    return {"id": user.id, "email": user.email, "name": user.name}
+
+
+def workspace_out(workspace: Workspace, membership: Membership) -> dict:
+    return {
+        "id": workspace.id,
+        "name": workspace.name,
+        "role": membership.role,
+        "active_brand_id": membership.active_brand_id,
+    }
+
+
+def brand_out(brand: BrandProfile) -> dict:
+    audience = brand.audience
+    voice = brand.voice
+    prefs = brand.preferences
+    return {
+        "id": brand.id,
+        "workspace_id": brand.workspace_id,
+        "name": brand.name,
+        "website": brand.website,
+        "industry": brand.industry,
+        "business_description": brand.business_description,
+        "product_description": brand.product_description,
+        "onboarding_completed": brand.onboarding_completed,
+        "target_audience": audience.target_audience if audience else "",
+        "characteristics": audience.characteristics if audience else "",
+        "problems": audience.problems if audience else "",
+        "questions": audience.questions if audience else "",
+        "geographic_market": audience.geographic_market if audience else "",
+        "pillars": [
+            {"id": pillar.id, "name": pillar.name, "description": pillar.description, "position": pillar.position}
+            for pillar in brand.pillars
+        ],
+        "tones": list(voice.tones or []) if voice else [],
+        "words_to_use": list(voice.words_to_use or []) if voice else [],
+        "words_to_avoid": list(voice.words_to_avoid or []) if voice else [],
+        "example_posts": list(voice.example_posts or []) if voice else [],
+        "topics": list(prefs.topics or []) if prefs else [],
+        "topics_to_avoid": list(prefs.topics_to_avoid or []) if prefs else [],
+        "goals": list(prefs.goals or []) if prefs else [],
+        "platforms": list(prefs.platforms or []) if prefs else [],
+        "time_window_hours": prefs.time_window_hours if prefs else 72,
+        "rss_feeds": list(prefs.rss_feeds or []) if prefs else [],
+        "enable_hacker_news": prefs.enable_hacker_news if prefs else True,
+        "enable_reddit": prefs.enable_reddit if prefs else False,
+        "timezone": prefs.timezone if prefs else "UTC",
+        "cadence": list(prefs.cadence or []) if prefs else [],
+    }
+
+
+def source_out(source: ResearchSource) -> dict:
+    return {
+        "id": source.id,
+        "title": source.title,
+        "url": source.url,
+        "domain": source.domain,
+        "published_at": iso(source.published_at),
+        "author": source.author,
+        "excerpt": source.excerpt,
+        "source_type": source.source_type,
+        "date_precision": source.date_precision,
+        "is_sample": source.is_sample,
+        "fetch_status": source.fetch_status,
+    }
+
+
+def run_out(run: ResearchRun) -> dict:
+    config = dict(run.config or {})
+    config.pop("pending_items", None)
+    return {
+        "id": run.id,
+        "brand_id": run.brand_id,
+        "status": run.status,
+        "stage": run.stage,
+        "progress": run.progress,
+        "stages_completed": list(run.stages_completed or []),
+        "limitations": list(run.limitations or []),
+        "error": run.error,
+        "token_usage": run.token_usage or {},
+        "execution": run.execution,
+        "config": config,
+        "created_at": iso(run.created_at),
+        "started_at": iso(run.started_at),
+        "finished_at": iso(run.finished_at),
+    }
+
+
+def opportunity_out(opportunity: ContentOpportunity) -> dict:
+    return {
+        "id": opportunity.id,
+        "run_id": opportunity.run_id,
+        "brand_id": opportunity.brand_id,
+        "pillar_id": opportunity.pillar_id,
+        "topic": opportunity.topic,
+        "explanation": opportunity.explanation,
+        "why_it_matters": opportunity.why_it_matters,
+        "audience_reason": opportunity.audience_reason,
+        "angles": list(opportunity.angles or []),
+        "platforms": list(opportunity.platforms or []),
+        "suggested_format": opportunity.suggested_format,
+        "scores": opportunity.scores or {},
+        "score_explanation": opportunity.score_explanation,
+        "evidence": list(opportunity.evidence or []),
+        "status": opportunity.status,
+        "research_date": iso(opportunity.research_date),
+        "sources": [source_out(source) for source in opportunity.sources],
+    }
+
+
+def report_out(report: ResearchReport) -> dict:
+    return {
+        "id": report.id,
+        "run_id": report.run_id,
+        "title": report.title,
+        "body": report.body,
+        "highlights": list(report.highlights or []),
+        "created_at": iso(report.created_at),
+    }
+
+
+def idea_out(idea: ContentIdea) -> dict:
+    return {
+        "id": idea.id,
+        "brand_id": idea.brand_id,
+        "opportunity_id": idea.opportunity_id,
+        "pillar_id": idea.pillar_id,
+        "status": idea.status,
+        "title": idea.title,
+        "core_message": idea.core_message,
+        "target_audience": idea.target_audience,
+        "audience_problem": idea.audience_problem,
+        "angle": idea.angle,
+        "hook": idea.hook,
+        "talking_points": list(idea.talking_points or []),
+        "cta": idea.cta,
+        "hashtags": list(idea.hashtags or []),
+        "platform": idea.platform,
+        "format": idea.format,
+        "body": idea.body,
+        "notes": idea.notes,
+        "source_ids": list(idea.source_ids or []),
+        "generation_meta": idea.generation_meta or {},
+        "created_at": iso(idea.created_at),
+        "updated_at": iso(idea.updated_at),
+    }
+
+
+def draft_out(draft: ContentDraft) -> dict:
+    return {
+        "id": draft.id,
+        "body": draft.body,
+        "reason": draft.reason,
+        "snapshot": draft.snapshot or {},
+        "created_at": iso(draft.created_at),
+    }
+
+
+def integration_out(integration: Integration | None) -> dict:
+    if integration is None:
+        return {
+            "connected": False,
+            "status": "disconnected",
+            "auth_kind": None,
+            "account_email": None,
+            "last_error": None,
+            "has_api_key": False,
+            "api_key_preview": None,
+        }
+    details = integration.details or {}
+    has_api_key = False
+    api_key_preview = None
+    if integration.secret_blob:
+        try:
+            secrets = decrypt_json(integration.secret_blob)
+            key = secrets.get("api_key") or ""
+            if key:
+                has_api_key = True
+                api_key_preview = f"••••{key[-4:]}" if len(key) >= 4 else "••••"
+        except Exception:
+            pass
+    return {
+        "connected": integration.status == "connected",
+        "status": integration.status,
+        "auth_kind": details.get("auth_kind"),
+        "account_email": details.get("account_email"),
+        "last_error": integration.last_error,
+        "has_api_key": has_api_key,
+        "api_key_preview": api_key_preview,
+    }
+
+
+def organization_out(org: BufferOrganization) -> dict:
+    return {"id": org.id, "buffer_id": org.buffer_id, "name": org.name}
+
+
+def channel_out(channel: BufferChannel) -> dict:
+    return {
+        "id": channel.id,
+        "buffer_id": channel.buffer_id,
+        "organization_id": channel.organization_id,
+        "brand_id": channel.brand_id,
+        "name": channel.name,
+        "display_name": channel.display_name,
+        "service": channel.service,
+        "channel_type": channel.channel_type,
+        "avatar": channel.avatar,
+        "is_queue_paused": channel.is_queue_paused,
+    }
+
+
+def sync_out(record: BufferSyncRecord) -> dict:
+    return {
+        "id": record.id,
+        "idea_id": record.idea_id,
+        "action": record.action,
+        "status": record.status,
+        "buffer_id": record.buffer_id,
+        "error": record.error,
+        "created_at": iso(record.created_at),
+        "updated_at": iso(record.updated_at),
+    }
+
+
+def gap_out(row: GapRecommendation, idea_title: str | None = None, opportunity_topic: str | None = None) -> dict:
+    return {
+        "id": row.id,
+        "brand_id": row.brand_id,
+        "channel_id": row.channel_id,
+        "idea_id": row.idea_id,
+        "idea_title": idea_title,
+        "opportunity_id": row.opportunity_id,
+        "opportunity_topic": opportunity_topic,
+        "slot_at": iso(row.slot_at),
+        "platform": row.platform,
+        "reason": row.reason,
+        "status": row.status,
+    }

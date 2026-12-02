@@ -1,0 +1,79 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { FormEvent, useEffect, useState } from "react";
+import { api, saveSession, token, Workspace } from "@/lib/api";
+
+export default function LoginPage() {
+  const router = useRouter();
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+
+  async function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    setError("");
+    try {
+      const data = await api<{ access_token: string }>("/api/v1/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ email, password }),
+      });
+      saveSession(data.access_token);
+      const me = await api<{ workspaces: Workspace[] }>("/api/v1/auth/me");
+      if (me.workspaces[0]) saveSession(data.access_token, me.workspaces[0].id);
+      router.push("/");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not sign in.");
+    }
+  }
+
+  useEffect(() => {
+    if (token()) router.replace("/");
+  }, [router]);
+
+  return (
+    <main className="flex min-h-screen items-center justify-center bg-slate-100 px-4 py-8 font-sans sm:px-6">
+      <div className="grid w-full max-w-5xl overflow-hidden rounded-3xl bg-white shadow-xl shadow-slate-900/10 md:grid-cols-2">
+        <aside className="relative flex min-h-64 flex-col justify-between overflow-hidden bg-teal-950 p-8 text-white sm:p-10 md:min-h-[600px]">
+          <div className="absolute -right-24 -top-24 h-72 w-72 rounded-full border border-white/10" />
+          <div className="absolute -right-12 -top-12 h-48 w-48 rounded-full border border-white/10" />
+          <div className="relative">
+            <div className="flex items-center gap-3">
+              <span className="grid h-10 w-10 place-items-center rounded-xl bg-teal-400 text-lg font-bold text-teal-950">C</span>
+              <span className="text-sm font-semibold tracking-wide text-teal-50">Content Radar</span>
+            </div>
+            <div className="mt-12 max-w-sm md:mt-24">
+              <p className="text-xs font-semibold uppercase tracking-[0.2em] text-teal-300">Research with purpose</p>
+              <h2 className="mt-4 text-3xl font-semibold leading-tight tracking-tight text-white sm:text-4xl">Turn good research into content worth sharing.</h2>
+              <p className="mt-5 text-base leading-7 text-teal-100/75">Find the signal, shape a clear idea, and choose what goes out to your audience.</p>
+            </div>
+          </div>
+          <p className="relative mt-10 text-sm text-teal-100/60">Your sources stay attached. You stay in control.</p>
+        </aside>
+
+        <section className="flex items-center px-6 py-10 sm:px-12 md:px-14">
+          <form className="w-full max-w-md" onSubmit={onSubmit}>
+            <p className="text-sm font-medium text-teal-800">Welcome back</p>
+            <h1 className="mt-2 text-3xl font-semibold tracking-tight text-slate-950">Sign in to your workspace</h1>
+            <p className="mt-3 text-sm leading-6 text-slate-500">Pick up where your research and content planning left off.</p>
+
+            <div className="mt-8 space-y-5">
+              <div>
+                <label className="mb-2 mt-0 block normal-case text-sm font-medium tracking-normal text-slate-700" htmlFor="email">Email address</label>
+                <input className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-700 focus:outline-none focus:ring-4 focus:ring-teal-700/10" id="email" type="email" autoComplete="email" placeholder="you@company.com" value={email} onChange={(event) => setEmail(event.target.value)} required />
+              </div>
+              <div>
+                <label className="mb-2 mt-0 block normal-case text-sm font-medium tracking-normal text-slate-700" htmlFor="password">Password</label>
+                <input className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-700 focus:outline-none focus:ring-4 focus:ring-teal-700/10" id="password" type="password" autoComplete="current-password" placeholder="Enter your password" value={password} onChange={(event) => setPassword(event.target.value)} required />
+              </div>
+            </div>
+            {error ? <p className="mt-4 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">{error}</p> : null}
+            <button className="mt-7 flex w-full items-center justify-center rounded-xl bg-teal-800 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-teal-900 focus:outline-none focus:ring-4 focus:ring-teal-700/20" type="submit">Sign in</button>
+            <p className="mt-6 text-center text-sm text-slate-500">New to Content Radar? <Link className="font-semibold text-teal-800 hover:text-teal-950" href="/register">Create an account</Link></p>
+          </form>
+        </section>
+      </div>
+    </main>
+  );
+}
