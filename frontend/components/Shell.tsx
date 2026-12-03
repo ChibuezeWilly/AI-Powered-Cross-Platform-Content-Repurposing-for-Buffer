@@ -4,6 +4,8 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { clearSession, token } from "@/lib/api";
+import LoadingScreen from "@/components/LoadingScreen";
+import Image from "next/image";
 
 const links = [
   { href: "/", label: "Home" },
@@ -27,13 +29,16 @@ export default function Shell({ title, children }: { title: string; children: Re
     setReady(true);
   }, [router]);
 
-  if (!ready) return <main className="shell"><p className="muted">Loading…</p></main>;
+  if (!ready) return <LoadingScreen />;
 
   return (
     <main className="shell">
       <header className="top">
         <div>
-          <div className="brand-mark">Content Radar</div>
+          <div className="nav-brand">
+            <Image className="navbar-logo" src="/buffer-logo.png" alt="Buffer" width={28} height={28} />
+            <div className="brand-mark">Content Radar</div>
+          </div>
           <h1>{title}</h1>
         </div>
         <div>

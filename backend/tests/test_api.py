@@ -37,7 +37,6 @@ def brand_payload(**overrides):
         "words_to_avoid": ["synergy"],
         "time_window_hours": 72,
         "enable_hacker_news": True,
-        "enable_reddit": False,
         "timezone": "UTC",
         "cadence": [{"platform": "linkedin", "weekday": tomorrow.weekday(), "hour": 15, "minute": 0}],
     }
@@ -210,3 +209,61 @@ def test_token_expires_after_24_hours(client):
     payload = jwt.decode(token, settings.secret_key, algorithms=["HS256"])
     delta_seconds = payload["exp"] - int(datetime.now(timezone.utc).timestamp())
     assert 23 * 3600 <= delta_seconds <= 24 * 3600 + 60
+
+
+def test_interrupted_research_auto_resumes_on_startup(client):
+    import time
+
+    import httpx
+
+    from app.database import SessionLocal
+    from app.jobs import resume_interrupted_runs
+    from app.models import ResearchRun
+
+    headers = register(client, email="resume@example.com")
+    brand_id = client.post("/api/v1/brands", headers=headers, json=brand_payload()).json()["id"]
+
+    # First run fails at collector with a connection error -> marked interrupted
+    def failing_collect(_ctx, _queries, _window):
+        raise httpx.ConnectError("Network unreachable")
+
+    runtime.collector_override = failing_collect
+    started = client.post("/api/v1/research/runs", headers=headers, json={"brand_id": brand_id})
+    assert started.status_code == 200
+    run_id = started.json()["id"]
+
+    detail = client.get(f"/api/v1/research/runs/{run_id}", headers=headers).json()
+    assert detail["run"]["status"] == "interrupted"
+    assert "planner" in detail["run"]["stages_completed"]
+
+    # Now connection recovers -> startup recovery resumes from collector and completes
+    def recovered_collect(_ctx, _queries, _window):
+        return [
+            SourceItem(
+                source_key="recovered-1",
+                title="Customer onboarding checklist cuts first-week delays",
+                url="https://example.com/recovered",
+                domain="example.com",
+                published_at=datetime.now(timezone.utc),
+                excerpt="Customer onboarding delays drop when operations leaders standardize handoffs.",
+                source_type="web",
+                date_precision="minute",
+            )
+        ], []
+
+    runtime.collector_override = recovered_collect
+    restarted = resume_interrupted_runs()
+    assert run_id in restarted
+
+    for _ in range(30):
+        db = SessionLocal()
+        row = db.get(ResearchRun, run_id)
+        status = row.status if row else None
+        db.close()
+        if status == "completed":
+            break
+        time.sleep(0.1)
+
+    final = client.get(f"/api/v1/research/runs/{run_id}", headers=headers).json()
+    assert final["run"]["status"] == "completed"
+    assert len(final["sources"]) == 1

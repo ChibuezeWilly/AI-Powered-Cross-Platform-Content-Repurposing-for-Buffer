@@ -1,11 +1,11 @@
-"use client";
+﻿"use client";
 
 import { FormEvent, useEffect, useState } from "react";
 import Shell from "@/components/Shell";
-import { api } from "@/lib/api";
+import { api, workspaceId } from "@/lib/api";
 
-type Brand = {
-  id: string;
+type Pillar = { name: string; description: string };
+type BrandForm = {
   name: string;
   website: string;
   industry: string;
@@ -14,8 +14,32 @@ type Brand = {
   target_audience: string;
   problems: string;
   questions: string;
+  topics: string;
+  pillars: Pillar[];
+  goal: string;
+  platforms: string[];
+  tones: string[];
+  words_to_use: string;
+  words_to_avoid: string;
+  time_window_hours: number;
+  rss_feeds: string;
+  enable_hacker_news: boolean;
+  timezone: string;
+  weekday: number;
+  hour: number;
+};
+type Brand = {
+  id: string;
+  name: string;
+  website: string;
+  industry: string;
+  business_description: string;
+  product_description: string;
+  target_audience: string[];
+  problems: string;
+  questions: string;
   topics: string[];
-  pillars: { name: string; description: string }[];
+  pillars: (Pillar & { id?: string })[];
   goals: string[];
   platforms: string[];
   tones: string[];
@@ -27,197 +51,476 @@ type Brand = {
   timezone: string;
   cadence: { platform: string; weekday: number; hour: number; minute: number }[];
 };
+type View = "form" | "preview";
+type DraftState = { brandId: string | null; form: BrandForm; view: View };
 
-const empty = {
-  name: "",
-  website: "",
-  industry: "",
-  business_description: "",
-  product_description: "",
-  target_audience: "",
-  problems: "",
-  questions: "",
-  topics: "",
-  pillar_name: "",
-  pillar_description: "",
-  goal: "education",
-  platform: "linkedin",
-  tone: "educational",
-  words_to_use: "",
-  words_to_avoid: "",
-  time_window_hours: 72,
-  rss_feeds: "",
-  enable_hacker_news: true,
-  timezone: "UTC",
-  weekday: 1,
-  hour: 9,
-};
+const platformOptions = ["linkedin", "x", "instagram", "facebook", "threads", "tiktok", "youtube", "bluesky", "mastodon", "pinterest"];
+const toneOptions = ["professional", "conversational", "educational", "entertaining", "technical", "authoritative", "friendly", "bold"];
+const goalOptions = ["awareness", "engagement", "education", "lead_generation", "authority", "sales"];
+
+function emptyForm(): BrandForm {
+  return {
+    name: "", website: "", industry: "", business_description: "", product_description: "",
+    target_audience: "", problems: "", questions: "", topics: "",
+    pillars: [{ name: "", description: "" }], goal: "education", platforms: ["linkedin"], tones: ["educational"],
+    words_to_use: "", words_to_avoid: "", time_window_hours: 72, rss_feeds: "", enable_hacker_news: true,
+    timezone: "UTC", weekday: 1, hour: 9,
+  };
+}
+
+function draftKey() {
+  return `brand-profile-draft:${workspaceId() || "default"}`;
+}
+
+function clean(value: string) {
+  return value.replace(/[\u200B-\u200D\uFEFF]/g, "").replace(/\u00a0/g, " ").replace(/[\t ]+/g, " ").trim();
+}
+
+function splitCommaList(value: string) {
+  return value.split(",").map(clean).filter(Boolean);
+}
+
+function splitLines(value: string) {
+  return value.split(/\r?\n/).map(clean).filter(Boolean);
+}
+
+function formFromBrand(brand: Brand): BrandForm {
+  const audiences = Array.isArray(brand.target_audience) ? brand.target_audience : [String(brand.target_audience || "")];
+  return {
+    ...emptyForm(),
+    name: brand.name || "",
+    website: brand.website || "",
+    industry: brand.industry || "",
+    business_description: brand.business_description || "",
+    product_description: brand.product_description || "",
+    target_audience: audiences.join(", "),
+    problems: brand.problems || "",
+    questions: brand.questions || "",
+    topics: (brand.topics || []).join(", "),
+    pillars: brand.pillars?.length ? brand.pillars.map(({ name, description }) => ({ name, description })) : [{ name: "", description: "" }],
+    goal: brand.goals?.[0] || "education",
+    platforms: brand.platforms || [],
+    tones: brand.tones || [],
+    words_to_use: (brand.words_to_use || []).join(", "),
+    words_to_avoid: (brand.words_to_avoid || []).join(", "),
+    time_window_hours: brand.time_window_hours || 72,
+    rss_feeds: (brand.rss_feeds || []).join("\n"),
+    enable_hacker_news: brand.enable_hacker_news,
+    timezone: brand.timezone || "UTC",
+    weekday: brand.cadence?.[0]?.weekday ?? 1,
+    hour: brand.cadence?.[0]?.hour ?? 9,
+  };
+}
+
+function parseDraft(raw: string): DraftState | null {
+  try {
+    const value = JSON.parse(raw) as Partial<DraftState>;
+    if (!value.form || typeof value.form !== "object") return null;
+    return {
+      brandId: typeof value.brandId === "string" ? value.brandId : null,
+      form: { ...emptyForm(), ...value.form },
+      view: value.view === "preview" ? "preview" : "form",
+    };
+  } catch {
+    return null;
+  }
+}
 
 export default function BrandPage() {
-  const [form, setForm] = useState(empty);
+  const [form, setForm] = useState<BrandForm>(emptyForm);
   const [brandId, setBrandId] = useState<string | null>(null);
+  const [view, setView] = useState<View>("form");
+  const [ready, setReady] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
   useEffect(() => {
-    api<{ brands: Brand[] }>("/api/v1/brands")
-      .then((data) => {
-        const brand = data.brands[0];
-        if (!brand) return;
-        setBrandId(brand.id);
-        setForm({
-          ...empty,
-          name: brand.name,
-          website: brand.website,
-          industry: brand.industry,
-          business_description: brand.business_description,
-          product_description: brand.product_description,
-          target_audience: brand.target_audience,
-          problems: brand.problems,
-          questions: brand.questions,
-          topics: (brand.topics || []).join(", "),
-          pillar_name: brand.pillars[0]?.name || "",
-          pillar_description: brand.pillars[0]?.description || "",
-          goal: brand.goals[0] || "education",
-          platform: brand.platforms[0] || "linkedin",
-          tone: brand.tones[0] || "educational",
-          words_to_use: (brand.words_to_use || []).join(", "),
-          words_to_avoid: (brand.words_to_avoid || []).join(", "),
-          time_window_hours: brand.time_window_hours,
-          rss_feeds: (brand.rss_feeds || []).join("\n"),
-          enable_hacker_news: brand.enable_hacker_news,
-          timezone: brand.timezone,
-          weekday: brand.cadence[0]?.weekday ?? 1,
-          hour: brand.cadence[0]?.hour ?? 9,
-        });
-      })
-      .catch((err: Error) => setError(err.message));
+    const key = draftKey();
+    const savedDraft = parseDraft(localStorage.getItem(key) || "");
+    if (savedDraft && !savedDraft.brandId) {
+      setForm(savedDraft.form);
+      setView(savedDraft.view);
+      setDirty(true);
+    } else {
+      // Saved profiles remain available to research, but never repopulate this create form.
+      localStorage.removeItem(key);
+    }
+    setReady(true);
   }, []);
 
-  function set<K extends keyof typeof empty>(key: K, value: (typeof empty)[K]) {
+  useEffect(() => {
+    if (!ready || !dirty) return;
+    try {
+      localStorage.setItem(draftKey(), JSON.stringify({ brandId, form, view } satisfies DraftState));
+    } catch {
+      setError("This browser could not store the profile draft. Save the brand before leaving this page.");
+    }
+  }, [brandId, dirty, form, ready, view]);
+
+  function update<K extends keyof BrandForm>(key: K, value: BrandForm[K]) {
     setForm((current) => ({ ...current, [key]: value }));
+    setDirty(true);
+    setMessage("");
   }
 
-  async function onSubmit(event: FormEvent) {
+  function toggleChoice(key: "platforms" | "tones", choice: string) {
+    const current = form[key];
+    update(key, current.includes(choice) ? current.filter((item) => item !== choice) : [...current, choice]);
+  }
+
+  function review(event: FormEvent) {
     event.preventDefault();
     setError("");
+    if (!splitCommaList(form.target_audience).length) return setError("Add at least one audience.");
+    if (!form.pillars.some((pillar) => clean(pillar.name).length >= 2)) return setError("Add at least one content pillar with a name.");
+    if (!form.platforms.length) return setError("Choose at least one preferred platform.");
+    if (!form.tones.length) return setError("Choose at least one tone.");
+    setView("preview");
+  }
+
+  async function saveBrand() {
+    setSaving(true);
+    setError("");
     setMessage("");
+    const audiences = splitCommaList(form.target_audience);
+    const pillars = form.pillars
+      .map((pillar) => ({ name: clean(pillar.name), description: clean(pillar.description) }))
+      .filter((pillar) => pillar.name);
     const payload = {
-      name: form.name,
-      website: form.website,
-      industry: form.industry,
-      business_description: form.business_description,
-      product_description: form.product_description,
-      target_audience: form.target_audience,
-      problems: form.problems,
-      questions: form.questions,
-      topics: split(form.topics),
-      pillars: [{ name: form.pillar_name, description: form.pillar_description }],
+      name: clean(form.name),
+      website: clean(form.website),
+      industry: clean(form.industry),
+      business_description: clean(form.business_description),
+      product_description: clean(form.product_description),
+      target_audience: audiences,
+      problems: clean(form.problems),
+      questions: clean(form.questions),
+      topics: splitCommaList(form.topics),
+      pillars,
       goals: [form.goal],
-      platforms: [form.platform],
-      tones: [form.tone],
-      words_to_use: split(form.words_to_use),
-      words_to_avoid: split(form.words_to_avoid),
+      platforms: form.platforms,
+      tones: form.tones,
+      words_to_use: splitCommaList(form.words_to_use),
+      words_to_avoid: splitCommaList(form.words_to_avoid),
       time_window_hours: Number(form.time_window_hours),
-      rss_feeds: form.rss_feeds.split(/\n+/).map((item) => item.trim()).filter(Boolean),
+      rss_feeds: splitLines(form.rss_feeds),
       enable_hacker_news: form.enable_hacker_news,
-      enable_reddit: false,
-      timezone: form.timezone,
-      cadence: [{ platform: form.platform, weekday: Number(form.weekday), hour: Number(form.hour), minute: 0 }],
+      timezone: clean(form.timezone),
+      cadence: form.platforms.map((platform) => ({ platform, weekday: Number(form.weekday), hour: Number(form.hour), minute: 0 })),
     };
     try {
       const path = brandId ? `/api/v1/brands/${brandId}` : "/api/v1/brands";
       const saved = await api<Brand>(path, { method: brandId ? "PUT" : "POST", body: JSON.stringify(payload) });
       setBrandId(saved.id);
-      setMessage("Brand profile saved.");
+      setForm(formFromBrand(saved));
+      setDirty(false);
+      setView("preview");
+      setConfirmDelete(false);
+      setMessage("Brand saved.");
+      localStorage.removeItem(draftKey());
+      window.setTimeout(() => {
+        localStorage.removeItem(draftKey());
+        setBrandId(null);
+        setForm(emptyForm());
+        setDirty(false);
+        setView("form");
+      }, 3000);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save the brand.");
+    } finally {
+      setSaving(false);
     }
   }
 
+  async function deleteBrand() {
+    if (!brandId) return;
+    setDeleting(true);
+    setError("");
+    try {
+      await api(`/api/v1/brands/${brandId}`, { method: "DELETE" });
+      localStorage.removeItem(draftKey());
+      setBrandId(null);
+      setForm(emptyForm());
+      setView("form");
+      setDirty(false);
+      setConfirmDelete(false);
+      setMessage("Brand deleted.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not delete the brand.");
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  if (!ready) return <Shell title="Brand profile"><p className="muted">Loading brand profile...</p></Shell>;
+
   return (
     <Shell title="Brand profile">
-      <form className="card" onSubmit={onSubmit}>
-        <p className="muted">This profile is the only brand context research and drafts are allowed to use.</p>
-        <label htmlFor="name">Brand name</label>
-        <input id="name" value={form.name} onChange={(event) => set("name", event.target.value)} required />
-        <label htmlFor="website">Website</label>
-        <input id="website" value={form.website} onChange={(event) => set("website", event.target.value)} placeholder="https://" />
-        <label htmlFor="industry">Industry</label>
-        <input id="industry" value={form.industry} onChange={(event) => set("industry", event.target.value)} required />
-        <label htmlFor="business">What the business does</label>
-        <textarea id="business" value={form.business_description} onChange={(event) => set("business_description", event.target.value)} required />
-        <label htmlFor="product">Product</label>
-        <textarea id="product" value={form.product_description} onChange={(event) => set("product_description", event.target.value)} required />
-        <label htmlFor="audience">Audience</label>
-        <input id="audience" value={form.target_audience} onChange={(event) => set("target_audience", event.target.value)} required />
-        <label htmlFor="problems">Audience problems</label>
-        <textarea id="problems" value={form.problems} onChange={(event) => set("problems", event.target.value)} />
-        <label htmlFor="questions">Questions they ask</label>
-        <textarea id="questions" value={form.questions} onChange={(event) => set("questions", event.target.value)} />
-        <label htmlFor="topics">Topics, comma separated</label>
-        <input id="topics" value={form.topics} onChange={(event) => set("topics", event.target.value)} />
-        <label htmlFor="pillar">Content pillar</label>
-        <input id="pillar" value={form.pillar_name} onChange={(event) => set("pillar_name", event.target.value)} required />
-        <label htmlFor="pillar-desc">Pillar description</label>
-        <input id="pillar-desc" value={form.pillar_description} onChange={(event) => set("pillar_description", event.target.value)} />
-        <div className="grid two">
-          <div>
-            <label htmlFor="goal">Goal</label>
-            <select id="goal" value={form.goal} onChange={(event) => set("goal", event.target.value)}>
-              {["awareness", "engagement", "education", "lead_generation", "authority", "sales"].map((item) => (
-                <option key={item}>{item}</option>
+      {error ? (
+        <div className="brand-error-overlay">
+          <section className="brand-error-popup" role="alertdialog" aria-modal="true" aria-labelledby="brand-error-title" aria-describedby="brand-error-message">
+            <button className="brand-error-close" type="button" aria-label="Close error message" onClick={() => setError("")}>&times;</button>
+            <h2 id="brand-error-title">Could not save brand</h2>
+            <p id="brand-error-message">{error}</p>
+          </section>
+        </div>
+      ) : null}
+      {message ? <p className="ok">{message}</p> : null}
+      {view === "preview" ? (
+        <BrandPreview
+          form={form}
+          brandId={brandId}
+          confirmDelete={confirmDelete}
+          deleting={deleting}
+          saving={saving}
+          onClose={() => { setView("form"); setMessage(""); }}
+          onEdit={() => { setView("form"); setMessage(""); }}
+          onSave={saveBrand}
+          onDeletePrompt={() => setConfirmDelete(true)}
+          onCancelDelete={() => setConfirmDelete(false)}
+          onDelete={deleteBrand}
+        />
+      ) : (
+        <form className="card brand-form" onSubmit={review}>
+          <p className="muted">This profile guides research and drafts. Your edits are saved as a local draft until you review and save the brand.</p>
+
+          <label htmlFor="name">Brand name</label>
+          <FieldHint id="name-hint">Enter the name as you want it displayed.</FieldHint>
+          <input id="name" aria-describedby="name-hint" value={form.name} onChange={(event) => update("name", event.target.value)} required minLength={2} />
+
+          <label htmlFor="website">Website</label>
+          <FieldHint id="website-hint">Enter one full URL, such as https://example.com. Leave blank if you do not have a website.</FieldHint>
+          <input id="website" aria-describedby="website-hint" value={form.website} onChange={(event) => update("website", event.target.value)} placeholder="https://" />
+
+          <label htmlFor="industry">Industry</label>
+          <FieldHint id="industry-hint">Use one short phrase, such as healthcare software.</FieldHint>
+          <input id="industry" aria-describedby="industry-hint" value={form.industry} onChange={(event) => update("industry", event.target.value)} required minLength={2} />
+
+          <label htmlFor="business">What the business does</label>
+          <FieldHint id="business-hint">Write a few complete sentences. Use periods between sentences; commas belong inside a sentence.</FieldHint>
+          <textarea id="business" aria-describedby="business-hint" value={form.business_description} onChange={(event) => update("business_description", event.target.value)} required minLength={10} />
+
+          <label htmlFor="product">Product or service</label>
+          <FieldHint id="product-hint">Describe what customers get and how it helps them. Use complete sentences.</FieldHint>
+          <textarea id="product" aria-describedby="product-hint" value={form.product_description} onChange={(event) => update("product_description", event.target.value)} required minLength={10} />
+
+          <label htmlFor="audience">Audience(s)</label>
+          <FieldHint id="audience-hint">Enter one or more audiences separated by commas. Example: startup founders, small business owners, operations managers.</FieldHint>
+          <input id="audience" aria-describedby="audience-hint" value={form.target_audience} onChange={(event) => update("target_audience", event.target.value)} required />
+
+          <label htmlFor="problems">Audience problems</label>
+          <FieldHint id="problems-hint">Put each problem on a separate line. Write each as a sentence ending in a period.</FieldHint>
+          <textarea id="problems" aria-describedby="problems-hint" value={form.problems} onChange={(event) => update("problems", event.target.value)} />
+
+          <label htmlFor="questions">Questions your audience asks</label>
+          <FieldHint id="questions-hint">Put each question on a separate line and end it with a question mark.</FieldHint>
+          <textarea id="questions" aria-describedby="questions-hint" value={form.questions} onChange={(event) => update("questions", event.target.value)} />
+
+          <label htmlFor="topics">Topics of interest</label>
+          <FieldHint id="topics-hint">Separate topics with commas. Example: onboarding, workflow automation, customer support.</FieldHint>
+          <input id="topics" aria-describedby="topics-hint" value={form.topics} onChange={(event) => update("topics", event.target.value)} />
+
+          <section className="brand-section">
+            <div className="brand-section-heading">
+              <div>
+                <label className="section-label">Content pillars</label>
+                <FieldHint id="pillars-hint">Add the main themes your brand wants to post about. Give each pillar a name and a short description.</FieldHint>
+              </div>
+              <button className="ghost" type="button" onClick={() => update("pillars", [...form.pillars, { name: "", description: "" }])}>Add pillar</button>
+            </div>
+            <div className="pillar-grid">
+              {form.pillars.map((pillar, index) => (
+                <article className="pillar-card" key={index}>
+                  <div className="row spread">
+                    <h3>Content pillar {index + 1}</h3>
+                    {form.pillars.length > 1 ? <button className="text-button" type="button" onClick={() => update("pillars", form.pillars.filter((_, i) => i !== index))}>Remove</button> : null}
+                  </div>
+                  <label htmlFor={`pillar-${index}`}>Pillar name</label>
+                  <FieldHint id={`pillar-${index}-hint`}>Use a short name, such as Customer education.</FieldHint>
+                  <input id={`pillar-${index}`} aria-describedby={`pillar-${index}-hint`} value={pillar.name} onChange={(event) => update("pillars", form.pillars.map((item, i) => i === index ? { ...item, name: event.target.value } : item))} required minLength={2} />
+                  <label htmlFor={`pillar-description-${index}`}>Description</label>
+                  <FieldHint id={`pillar-description-${index}-hint`}>Explain what belongs in this topic.</FieldHint>
+                  <textarea id={`pillar-description-${index}`} aria-describedby={`pillar-description-${index}-hint`} value={pillar.description} onChange={(event) => update("pillars", form.pillars.map((item, i) => i === index ? { ...item, description: event.target.value } : item))} />
+                </article>
               ))}
-            </select>
+            </div>
+          </section>
+
+          <label htmlFor="goal">Primary goal</label>
+          <FieldHint id="goal-hint">Choose the main result you want your content to support.</FieldHint>
+          <select id="goal" aria-describedby="goal-hint" value={form.goal} onChange={(event) => update("goal", event.target.value)}>
+            {goalOptions.map((item) => <option key={item} value={item}>{item.replaceAll("_", " ")}</option>)}
+          </select>
+
+          <ChoiceField label="Preferred platforms" hint="Select every platform you plan to use." options={platformOptions} selected={form.platforms} onToggle={(value) => toggleChoice("platforms", value)} />
+          <ChoiceField label="Tone(s)" hint="Select all tones that fit your brand voice." options={toneOptions} selected={form.tones} onToggle={(value) => toggleChoice("tones", value)} />
+
+          <label htmlFor="use">Words or phrases to use</label>
+          <FieldHint id="use-hint">Separate entries with commas. Example: practical, clear explanations.</FieldHint>
+          <input id="use" aria-describedby="use-hint" value={form.words_to_use} onChange={(event) => update("words_to_use", event.target.value)} />
+
+          <label htmlFor="avoid">Words or phrases to avoid</label>
+          <FieldHint id="avoid-hint">Separate entries with commas. Example: synergy, game-changing.</FieldHint>
+          <input id="avoid" aria-describedby="avoid-hint" value={form.words_to_avoid} onChange={(event) => update("words_to_avoid", event.target.value)} />
+
+          <label htmlFor="feeds">RSS feeds</label>
+          <FieldHint id="feeds-hint">An RSS feed is a URL that lists new articles from a website. Paste one feed URL per line (not the website homepage); leave blank if you do not have feed URLs.</FieldHint>
+          <textarea id="feeds" aria-describedby="feeds-hint" value={form.rss_feeds} onChange={(event) => update("rss_feeds", event.target.value)} placeholder="https://example.com/feed.xml" />
+
+          <label htmlFor="window">Research window (hours)</label>
+          <FieldHint id="window-hint">How far back to look for sources. Enter a whole number from 1 to 720.</FieldHint>
+          <input id="window" aria-describedby="window-hint" type="number" min={1} max={720} value={form.time_window_hours} onChange={(event) => update("time_window_hours", Number(event.target.value))} />
+
+          <label className="checkbox-label">
+            <input type="checkbox" checked={form.enable_hacker_news} onChange={(event) => update("enable_hacker_news", event.target.checked)} /> Include Hacker News in research
+          </label>
+
+          <div className="grid two">
+            <div>
+              <label htmlFor="weekday">Posting weekday (0 = Monday)</label>
+              <FieldHint id="weekday-hint">Choose a number from 0 (Monday) to 6 (Sunday).</FieldHint>
+              <input id="weekday" aria-describedby="weekday-hint" type="number" min={0} max={6} value={form.weekday} onChange={(event) => update("weekday", Number(event.target.value))} />
+            </div>
+            <div>
+              <label htmlFor="hour">Posting hour</label>
+              <FieldHint id="hour-hint">Use 24-hour time: 0 is midnight, 13 is 1 PM, and 23 is 11 PM.</FieldHint>
+              <input id="hour" aria-describedby="hour-hint" type="number" min={0} max={23} value={form.hour} onChange={(event) => update("hour", Number(event.target.value))} />
+            </div>
           </div>
-          <div>
-            <label htmlFor="platform">Platform</label>
-            <select id="platform" value={form.platform} onChange={(event) => set("platform", event.target.value)}>
-              {["linkedin", "x", "instagram", "facebook", "threads", "tiktok", "youtube", "bluesky", "mastodon", "pinterest"].map((item) => (
-                <option key={item}>{item}</option>
-              ))}
-            </select>
+          <label htmlFor="timezone">Timezone</label>
+          <FieldHint id="timezone-hint">Enter one timezone, such as Africa/Lagos or America/New_York.</FieldHint>
+          <input id="timezone" aria-describedby="timezone-hint" value={form.timezone} onChange={(event) => update("timezone", event.target.value)} />
+
+          <div className="actions">
+            <button className="primary" type="submit">Preview brand</button>
+            {brandId ? <button className="ghost" type="button" onClick={() => { setForm(emptyForm()); setBrandId(null); setDirty(true); setError(""); }}>Start a new brand</button> : null}
           </div>
-        </div>
-        <label htmlFor="tone">Tone</label>
-        <select id="tone" value={form.tone} onChange={(event) => set("tone", event.target.value)}>
-          {["professional", "conversational", "educational", "entertaining", "technical", "authoritative", "friendly", "bold"].map((item) => (
-            <option key={item}>{item}</option>
-          ))}
-        </select>
-        <label htmlFor="use">Words to use</label>
-        <input id="use" value={form.words_to_use} onChange={(event) => set("words_to_use", event.target.value)} />
-        <label htmlFor="avoid">Words to avoid</label>
-        <input id="avoid" value={form.words_to_avoid} onChange={(event) => set("words_to_avoid", event.target.value)} />
-        <label htmlFor="feeds">RSS feeds, one URL per line</label>
-        <textarea id="feeds" value={form.rss_feeds} onChange={(event) => set("rss_feeds", event.target.value)} />
-        <label htmlFor="window">Research window, hours</label>
-        <input id="window" type="number" min={1} max={720} value={form.time_window_hours} onChange={(event) => set("time_window_hours", Number(event.target.value))} />
-        <label>
-          <input type="checkbox" checked={form.enable_hacker_news} onChange={(event) => set("enable_hacker_news", event.target.checked)} /> Hacker News
-        </label>
-        <div className="grid two">
-          <div>
-            <label htmlFor="weekday">Cadence weekday (0 Monday)</label>
-            <input id="weekday" type="number" min={0} max={6} value={form.weekday} onChange={(event) => set("weekday", Number(event.target.value))} />
-          </div>
-          <div>
-            <label htmlFor="hour">Hour</label>
-            <input id="hour" type="number" min={0} max={23} value={form.hour} onChange={(event) => set("hour", Number(event.target.value))} />
-          </div>
-        </div>
-        <label htmlFor="tz">Timezone</label>
-        <input id="tz" value={form.timezone} onChange={(event) => set("timezone", event.target.value)} />
-        {error ? <p className="error">{error}</p> : null}
-        {message ? <p className="ok">{message}</p> : null}
-        <div className="actions">
-          <button className="primary" type="submit">{brandId ? "Update brand" : "Save brand"}</button>
-        </div>
-      </form>
+        </form>
+      )}
     </Shell>
   );
 }
 
-function split(value: string) {
-  return value.split(",").map((item) => item.trim()).filter(Boolean);
+function BrandPreview({
+  form,
+  brandId,
+  confirmDelete,
+  deleting,
+  saving,
+  onClose,
+  onEdit,
+  onSave,
+  onDeletePrompt,
+  onCancelDelete,
+  onDelete,
+}: {
+  form: BrandForm;
+  brandId: string | null;
+  confirmDelete: boolean;
+  deleting: boolean;
+  saving: boolean;
+  onClose: () => void;
+  onEdit: () => void;
+  onSave: () => void;
+  onDeletePrompt: () => void;
+  onCancelDelete: () => void;
+  onDelete: () => void;
+}) {
+  return (
+    <section className="card brand-preview">
+      <button className="preview-close" type="button" aria-label="Close preview and return to editing" onClick={onClose}>&#215;</button>
+      <p className="brand-mark">Brand preview</p>
+      <h2>{form.name || "Untitled brand"}</h2>
+      {form.website ? <p><a href={form.website} target="_blank" rel="noreferrer">{form.website}</a></p> : null}
+      <PreviewField label="Industry">{form.industry}</PreviewField>
+      <PreviewField label="What the business does">{form.business_description}</PreviewField>
+      <PreviewField label="Product or service">{form.product_description}</PreviewField>
+      <PreviewList label="Audience(s)" items={splitCommaList(form.target_audience)} numbered />
+      <PreviewList label="Audience problems" items={splitLines(form.problems)} />
+      <PreviewList label="Questions your audience asks" items={splitLines(form.questions)} />
+      <PreviewList label="Topics of interest" items={splitCommaList(form.topics)} numbered />
+      <section className="preview-field">
+        <h3>Content pillars</h3>
+        <div className="pillar-grid">
+          {form.pillars.filter((pillar) => clean(pillar.name)).map((pillar, index) => (
+            <article className="pillar-card" key={`${pillar.name}-${index}`}>
+              <h4>{index + 1}. {pillar.name}</h4>
+              {pillar.description ? <p>{pillar.description}</p> : <p className="muted">No description provided.</p>}
+            </article>
+          ))}
+        </div>
+      </section>
+      <PreviewField label="Primary goal">{form.goal.replaceAll("_", " ")}</PreviewField>
+      <PreviewList label="Preferred platforms" items={form.platforms} />
+      <PreviewList label="Tone(s)" items={form.tones} />
+      <PreviewList label="Words or phrases to use" items={splitCommaList(form.words_to_use)} />
+      <PreviewList label="Words or phrases to avoid" items={splitCommaList(form.words_to_avoid)} />
+      <PreviewList label="RSS feeds" items={splitLines(form.rss_feeds)} />
+      <PreviewField label="Research window">{form.time_window_hours} hours</PreviewField>
+      <PreviewField label="Hacker News">{form.enable_hacker_news ? "Included in research" : "Not included"}</PreviewField>
+      <PreviewField label="Posting cadence">{`Every ${["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][form.weekday] || "Monday"} at ${String(form.hour).padStart(2, "0")}:00 (${form.timezone})`}</PreviewField>
+
+      {confirmDelete ? (
+        <div className="delete-confirm" role="alert">
+          <p>Delete this brand and its saved profile? This cannot be undone.</p>
+          <div className="brand-actions">
+            <button className="ghost" type="button" onClick={onCancelDelete} disabled={deleting}>Cancel</button>
+            <button className="warn" type="button" onClick={onDelete} disabled={deleting}>{deleting ? "Deleting..." : "Confirm delete"}</button>
+          </div>
+        </div>
+      ) : null}
+
+      <div className="brand-actions">
+        <button className="ghost" type="button" onClick={onEdit}>Edit</button>
+        <button className="primary" type="button" onClick={onSave} disabled={saving}>{saving ? "Saving..." : brandId ? "Save changes" : "Save brand"}</button>
+        {brandId ? <button className="warn" type="button" onClick={onDeletePrompt}>Delete brand</button> : null}
+      </div>
+    </section>
+  );
+}
+
+function ChoiceField({ label, hint, options, selected, onToggle }: {
+  label: string;
+  hint: string;
+  options: string[];
+  selected: string[];
+  onToggle: (value: string) => void;
+}) {
+  const id = label.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  return (
+    <fieldset className="choice-field" aria-describedby={`${id}-hint`}>
+      <legend>{label}</legend>
+      <FieldHint id={`${id}-hint`}>{hint}</FieldHint>
+      <div className="choice-grid">
+        {options.map((option) => (
+          <label className="choice-option" key={option}>
+            <input type="checkbox" checked={selected.includes(option)} onChange={() => onToggle(option)} />
+            <span>{option.replaceAll("_", " ")}</span>
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
+function FieldHint({ id, children }: { id: string; children: React.ReactNode }) {
+  return <p id={id} className="field-hint">{children}</p>;
+}
+
+function PreviewField({ label, children }: { label: string; children: React.ReactNode }) {
+  return <section className="preview-field"><h3>{label}</h3><p>{children || <span className="muted">Not provided</span>}</p></section>;
+}
+
+function PreviewList({ label, items, numbered = false }: { label: string; items: string[]; numbered?: boolean }) {
+  const List = numbered ? "ol" : "ul";
+  return (
+    <section className="preview-field">
+      <h3>{label}</h3>
+      {items.length ? <List>{items.map((item, index) => <li key={`${item}-${index}`}>{item}</li>)}</List> : <p className="muted">Not provided</p>}
+    </section>
+  );
 }

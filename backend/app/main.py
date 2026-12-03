@@ -1,3 +1,6 @@
+import asyncio
+import logging
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -7,13 +10,20 @@ from fastapi.responses import JSONResponse
 from app.api import auth, brands, buffer, ideas, repurpose, research, workspaces
 from app.buffer.client import BufferAuthError, BufferError, BufferRateLimitError
 from app.config import settings
+from app.database import SessionLocal
 from app.logging_config import configure_logging
+from app.jobs import resume_interrupted_runs
 from app.services.buffer_sync import SyncConflict, SyncExpired
+
+logger = logging.getLogger("contentradar.startup")
+_startup_tasks: set[asyncio.Task] = set()
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     configure_logging()
+    if not os.environ.get("PYTEST_CURRENT_TEST"):
+        resume_interrupted_runs()
     yield
 
 

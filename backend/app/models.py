@@ -145,7 +145,6 @@ class ResearchPreferences(Base):
     time_window_hours: Mapped[int] = mapped_column(Integer, default=72)
     rss_feeds: Mapped[list] = mapped_column(JSON, default=list)
     enable_hacker_news: Mapped[bool] = mapped_column(Boolean, default=True)
-    enable_reddit: Mapped[bool] = mapped_column(Boolean, default=False)
     timezone: Mapped[str] = mapped_column(String(64), default="UTC")
     cadence: Mapped[list] = mapped_column(JSON, default=list)
 

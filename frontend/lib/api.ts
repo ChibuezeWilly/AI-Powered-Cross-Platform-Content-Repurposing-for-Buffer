@@ -52,7 +52,7 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
   const text = await response.text();
   const data = text ? JSON.parse(text) : {};
   if (!response.ok) {
-    const detail = typeof data.detail === "string" ? data.detail : "Request failed.";
+    const detail = formatApiError(data.detail);
     if (response.status === 401 && detail === "Sign in to continue.") {
       clearSession();
       if (typeof window !== "undefined" && window.location.pathname !== "/login") {
@@ -63,4 +63,21 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
     throw new Error(detail);
   }
   return data as T;
+}
+
+function formatApiError(detail: unknown): string {
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail)) {
+    const messages = detail.map((item) => {
+      if (!item || typeof item !== "object") return "";
+      const error = item as { loc?: unknown[]; msg?: unknown };
+      const path = Array.isArray(error.loc)
+        ? error.loc.filter((part) => part !== "body").join(" → ")
+        : "";
+      const message = typeof error.msg === "string" ? error.msg : "Invalid value";
+      return path ? `${path}: ${message}` : message;
+    }).filter(Boolean);
+    if (messages.length) return messages.join("; ");
+  }
+  return "Request failed.";
 }

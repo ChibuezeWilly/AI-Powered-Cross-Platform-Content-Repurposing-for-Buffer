@@ -46,3 +46,19 @@ def update_brand(
 ):
     brand = brand_in_workspace(db, membership, brand_id)
     return brand_out(save_brand(db, membership, payload, brand))
+
+
+@router.delete("/{brand_id}")
+def delete_brand(brand_id: str, membership: Membership = Depends(get_membership), db: Session = Depends(get_db)):
+    brand = brand_in_workspace(db, membership, brand_id)
+    next_brand = (
+        db.query(BrandProfile)
+        .filter(BrandProfile.workspace_id == membership.workspace_id, BrandProfile.id != brand.id)
+        .order_by(BrandProfile.created_at.asc())
+        .first()
+    )
+    if membership.active_brand_id == brand.id:
+        membership.active_brand_id = next_brand.id if next_brand else None
+    db.delete(brand)
+    db.commit()
+    return {"deleted": True, "active_brand_id": membership.active_brand_id}

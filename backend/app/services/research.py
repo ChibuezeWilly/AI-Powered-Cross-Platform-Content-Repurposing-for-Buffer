@@ -3,6 +3,7 @@
 import logging
 from datetime import datetime, timedelta, timezone
 
+import httpx
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -20,7 +21,6 @@ from app.models import (
 )
 from app.runtime import runtime
 from app.sources.hn import collect_hn
-from app.sources.reddit import collect_reddit
 from app.sources.rss import collect_rss
 from app.sources.types import SourceItem
 from app.sources.web import collect_web, enrich_excerpt
@@ -52,7 +52,11 @@ def load_context(db: Session, brand_id: str) -> dict:
         "industry": brand.industry,
         "description": brand.business_description,
         "product": brand.product_description,
-        "audience": audience.target_audience if audience else "",
+        "audience": ", ".join(
+            item.strip()
+            for item in (audience.target_audience or "").replace("\r", "\n").replace(",", "\n").split("\n")
+            if item.strip()
+        ) if audience else "",
         "problems": audience.problems if audience else "",
         "questions": audience.questions if audience else "",
         "pillars": [{"id": pillar.id, "name": pillar.name, "description": pillar.description} for pillar in brand.pillars],
@@ -64,7 +68,6 @@ def load_context(db: Session, brand_id: str) -> dict:
         "window_hours": prefs.time_window_hours if prefs else 72,
         "rss": list(prefs.rss_feeds or []) if prefs else [],
         "hn": bool(prefs.enable_hacker_news) if prefs else True,
-        "reddit": bool(prefs.enable_reddit) if prefs else False,
     }
 
 
@@ -247,11 +250,31 @@ def score_text(text: str, ctx: dict, published_at: datetime | None, source_type:
     }
 
 
+def _is_connection_error(exc: Exception | str) -> bool:
+    if isinstance(exc, (httpx.ConnectError, httpx.TimeoutException, httpx.NetworkError, ConnectionError, TimeoutError, OSError)):
+        return True
+    msg = str(exc).lower()
+    return any(
+        token in msg
+        for token in (
+            "connecterror",
+            "connectionerror",
+            "timed out",
+            "timeout",
+            "unreachable",
+            "name or service not known",
+            "temporary failure in name resolution",
+            "connection reset",
+            "connection refused",
+        )
+    )
+
+
 def execute_run(run_id: str, raise_on_error: bool = False) -> None:
     db = SessionLocal()
     try:
         run = db.get(ResearchRun, run_id)
-        if run is None or run.status == "completed":
+        if run is None or run.status in {"completed", "insufficient", "failed", "paused", "stopped"}:
             return
         run.status = "running"
         run.error = None
@@ -261,21 +284,30 @@ def execute_run(run_id: str, raise_on_error: bool = False) -> None:
         window_hours = int((run.config or {}).get("time_window_hours") or ctx["window_hours"] or 72)
         window_start = utcnow() - timedelta(hours=window_hours)
         if "planner" not in (run.stages_completed or []):
+            if _honor_run_control(db, run): return
             runtime.checkpoint("planner")
             queries = plan_queries(db, run, ctx)
             for item in queries:
                 db.add(SearchQueryRecord(run_id=run.id, query=item["query"], rationale=item["rationale"]))
             _finish_stage(db, run, "planner")
         if "collector" not in (run.stages_completed or []):
+            if _honor_run_control(db, run): return
             runtime.checkpoint("collector")
             queries = [row.query for row in db.query(SearchQueryRecord).filter(SearchQueryRecord.run_id == run.id)]
             items, limitations = _collect(ctx, queries, window_start)
             for note in limitations:
                 _limit(run, note.get("source", "source"), note.get("message", "Source limitation"))
+            if not items and limitations and all(_is_connection_error(note.get("message", "")) for note in limitations):
+                run.status = "interrupted"
+                run.error = "Search stopped due to a network connection error. It will automatically restart when the app comes back up."
+                run.finished_at = utcnow()
+                db.commit()
+                return
             run.config = {**(run.config or {}), "pending_items": [item.model_dump(mode="json") for item in items]}
             flag_modified(run, "config")
             _finish_stage(db, run, "collector")
         if "processor" not in (run.stages_completed or []):
+            if _honor_run_control(db, run): return
             runtime.checkpoint("processor")
             raw = [SourceItem.model_validate(item) for item in (run.config or {}).get("pending_items") or []]
             kept = [item for item in dedupe_items(raw) if within_window(item, window_start)]
@@ -287,17 +319,21 @@ def execute_run(run_id: str, raise_on_error: bool = False) -> None:
             flag_modified(run, "config")
             _finish_stage(db, run, "processor")
         if "analyzer" not in (run.stages_completed or []):
+            if _honor_run_control(db, run): return
             runtime.checkpoint("analyzer")
             _analyze(db, run, ctx, window_start)
             _finish_stage(db, run, "analyzer")
         if "strategist" not in (run.stages_completed or []):
+            if _honor_run_control(db, run): return
             runtime.checkpoint("strategist")
             _strategize(db, run, ctx)
             _finish_stage(db, run, "strategist")
         if "synthesizer" not in (run.stages_completed or []):
+            if _honor_run_control(db, run): return
             runtime.checkpoint("synthesizer")
             _synthesize(db, run, ctx, window_hours)
             _finish_stage(db, run, "synthesizer")
+        if _honor_run_control(db, run): return
         source_count = db.query(ResearchSource).filter(ResearchSource.run_id == run.id).count()
         run.status = "completed" if source_count else "insufficient"
         if not source_count:
@@ -310,7 +346,7 @@ def execute_run(run_id: str, raise_on_error: bool = False) -> None:
         db.rollback()
         failed = db.get(ResearchRun, run_id)
         if failed is not None:
-            failed.status = "failed"
+            failed.status = "interrupted" if _is_connection_error(exc) else "failed"
             failed.error = str(exc)
             failed.finished_at = utcnow()
             db.commit()
@@ -319,6 +355,19 @@ def execute_run(run_id: str, raise_on_error: bool = False) -> None:
             raise
     finally:
         db.close()
+
+
+def _honor_run_control(db: Session, run: ResearchRun) -> bool:
+    db.refresh(run)
+    if run.status == "stopping":
+        run.status = "stopped"
+        run.finished_at = utcnow()
+    elif run.status == "pausing":
+        run.status = "paused"
+    else:
+        return run.status in {"paused", "stopped"}
+    db.commit()
+    return True
 
 
 def _collect(ctx: dict, queries: list[str], window_start: datetime) -> tuple[list[SourceItem], list[dict]]:
@@ -339,10 +388,6 @@ def _collect(ctx: dict, queries: list[str], window_start: datetime) -> tuple[lis
     web = collect_web(queries)
     items.extend(web.items)
     limitations.extend(web.limitations)
-    if ctx["reddit"]:
-        hit = collect_reddit(queries)
-        items.extend(hit.items)
-        limitations.extend(hit.limitations)
     youtube = collect_youtube(queries)
     # YouTube is optional. A missing key is a limitation, not a failed run.
     if youtube.items or any(note.get("source") == "youtube" and "not configured" not in note.get("message", "") for note in youtube.limitations):

@@ -30,7 +30,7 @@ def save_brand(db: Session, membership: Membership, payload: BrandWrite, brand: 
     brand.business_description = payload.business_description
     brand.product_description = payload.product_description
     brand.onboarding_completed = True
-    audience.target_audience = payload.target_audience
+    audience.target_audience = "\n".join(payload.target_audience)
     audience.characteristics = payload.characteristics
     audience.problems = payload.problems
     audience.questions = payload.questions
@@ -55,7 +55,6 @@ def save_brand(db: Session, membership: Membership, payload: BrandWrite, brand: 
     prefs.time_window_hours = payload.time_window_hours
     prefs.rss_feeds = list(payload.rss_feeds)
     prefs.enable_hacker_news = payload.enable_hacker_news
-    prefs.enable_reddit = payload.enable_reddit
     prefs.timezone = payload.timezone.strip() or "UTC"
     prefs.cadence = [slot.model_dump() for slot in payload.cadence]
     flag_modified(prefs, "topics")

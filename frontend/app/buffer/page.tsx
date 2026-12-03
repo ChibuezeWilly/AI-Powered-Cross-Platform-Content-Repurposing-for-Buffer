@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Suspense } from "react";
 import Shell from "@/components/Shell";
+import LoadingScreen from "@/components/LoadingScreen";
 import { api } from "@/lib/api";
 
 type Status = {
@@ -314,7 +315,7 @@ function BufferScreen() {
 
 export default function BufferPage() {
   return (
-    <Suspense fallback={<Shell title="Buffer"><p className="muted">Loading Buffer…</p></Shell>}>
+    <Suspense fallback={<LoadingScreen />}>
       <BufferScreen />
     </Suspense>
   );

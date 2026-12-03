@@ -163,6 +163,20 @@ def get_session(
     return repurpose_session_out(session)
 
 
+@router.delete("/sessions/{session_id}")
+def delete_session(
+    session_id: str,
+    membership: Membership = Depends(get_membership),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    session = _require_session(db, session_id, membership, user)
+    db.query(RepurposedVariant).filter(RepurposedVariant.session_id == session.id).delete(synchronize_session=False)
+    db.delete(session)
+    db.commit()
+    return {"deleted": True}
+
+
 @router.post("/sessions/{session_id}/generate")
 def generate(
     session_id: str,
@@ -203,6 +217,30 @@ def patch_variant(
         channel_id=payload.channel_id,
     )
     return repurposed_variant_out(updated)
+
+
+@router.delete("/sessions/{session_id}/variants/{variant_id}")
+def delete_variant(
+    session_id: str,
+    variant_id: str,
+    membership: Membership = Depends(get_membership),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    session = _require_session(db, session_id, membership, user)
+    variant = _require_variant(db, session, variant_id)
+    db.delete(variant)
+    db.flush()
+    remaining = db.query(RepurposedVariant).filter(RepurposedVariant.session_id == session.id).all()
+    if not remaining:
+        session.status = "analyzed"
+    elif any(item.approval_status == "approved" for item in remaining):
+        session.status = "approved"
+    else:
+        session.status = "in_review"
+    db.commit()
+    db.refresh(session)
+    return repurpose_session_out(session)
 
 
 @router.post("/sessions/{session_id}/variants/{variant_id}/regenerate")

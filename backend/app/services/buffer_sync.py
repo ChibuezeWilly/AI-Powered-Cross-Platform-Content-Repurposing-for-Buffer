@@ -13,6 +13,7 @@ from app.config import settings
 from app.models import BufferChannel, BufferOrganization, BufferSyncRecord, Integration, OAuthState, utcnow
 from app.runtime import runtime
 from app.security import decrypt_json, encrypt_json, pkce_pair
+from app.textutil import clean_ready_to_post
 
 SCOPES = "posts:write posts:read ideas:read ideas:write account:read offline_access"
 OPEN_BUFFER_URL = "https://publish.buffer.com"
@@ -297,6 +298,7 @@ def send_idea(
     confirm_schedule: bool,
     due_at: datetime | None,
 ) -> BufferSyncRecord:
+    idea.body = clean_ready_to_post(idea.body)
     if action == "schedule" and not confirm_schedule:
         raise BufferError("Scheduling publishes later through Buffer. Confirm that you want Buffer to queue this post.")
     if action in {"draft", "schedule"} and channel is None:

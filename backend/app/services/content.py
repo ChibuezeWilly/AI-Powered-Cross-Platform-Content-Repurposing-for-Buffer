@@ -8,7 +8,7 @@ from sqlalchemy.orm.attributes import flag_modified
 from app.ai.llm import complete_json
 from app.models import BrandProfile, ContentDraft, ContentIdea, ContentOpportunity, ResearchSource, utcnow
 from app.services.research import load_context
-from app.textutil import contains_phrase, trim_text
+from app.textutil import clean_ready_to_post, contains_phrase, trim_text
 
 PLATFORM_LIMITS = {
     "linkedin": 3000,
@@ -25,10 +25,10 @@ PLATFORM_LIMITS = {
 HASHTAG_LIMITS = {"linkedin": 3, "x": 2, "instagram": 5, "facebook": 3, "threads": 2, "tiktok": 4, "bluesky": 2}
 
 HOOKS = [
-    "The useful part of this story is easy to scroll past.",
-    "This is worth a post only if we stay with what the source actually says.",
-    "Founders tend to feel this operational drag before they name it.",
-    "A recent source gives us a concrete way into this topic.",
+    "Here is a practical shift worth paying attention to right now:",
+    "Most teams overlook this until it slows down execution:",
+    "A clear takeaway from recent industry coverage:",
+    "If you care about getting better results here, read this closely:",
 ]
 
 
@@ -94,7 +94,7 @@ def regenerate_section(db: Session, idea: ContentIdea, section: str) -> ContentI
     elif section == "core_message":
         idea.core_message = fields["core_message"]
     elif section == "body":
-        idea.body = _apply_voice(fields["body"], ctx)
+        idea.body = clean_ready_to_post(_apply_voice(fields["body"], ctx))
     idea.generation_meta = {**(idea.generation_meta or {}), "variant": variant, "last_section": section}
     flag_modified(idea, "generation_meta")
     idea.updated_at = utcnow()
@@ -121,6 +121,7 @@ def _build_idea(db, opportunity, ctx, brief, variant, used_hooks, recent) -> Con
     else:
         meta = {"provider": "heuristic", "variant": variant, "note": "Draft assembled from stored excerpts. Inferences are labeled."}
     fields["body"] = _apply_voice(fields["body"], ctx)
+    fields["body"] = clean_ready_to_post(fields["body"])
     fields["body"] = _fit(fields["body"], content_format, platform)
     return ContentIdea(
         workspace_id=opportunity.workspace_id,
@@ -154,40 +155,33 @@ def _fields(topic, ctx, sources, content_format, platform, variant, used_hooks) 
         spins += 1
     points = []
     for source in sources[:3]:
-        date = "unknown date" if source.published_at is None else source.published_at.date().isoformat()
-        excerpt = trim_text(source.excerpt or source.title, 180)
-        points.append(f"From {source.domain or 'source'} ({date}): {excerpt}")
+        excerpt = trim_text((source.excerpt or source.title).strip(), 180)
+        if excerpt:
+            points.append(excerpt)
     if not points:
-        points.append("No excerpt was stored for this opportunity. Do not add factual claims.")
-    points.append("Inference: tie this to the audience using only the brand profile and the excerpts above.")
+        points.append(f"Key focus: {trim_text(topic, 160)}")
     angle = {
-        "educational": "Teach the mechanism in plain language.",
-        "opinion": "State a point of view and label it as an opinion.",
-        "founder_story": "Speak as a founder sharing a practical lesson, without inventing a personal anecdote.",
-        "how_to": "Give a short sequence of actions grounded in the source.",
-        "industry_commentary": "Comment on what the source describes.",
-        "x_thread": "Split the commentary into a short thread.",
-        "x_post": "Make one tight observation.",
-        "linkedin_post": "Write a professional post with a clear takeaway.",
-        "instagram_caption": "Write a caption that can stand without the image.",
-        "facebook_post": "Write a straightforward post for a broader feed.",
-    }.get(content_format, "Comment on the source.")
+        "educational": "Break down the key insight in plain language.",
+        "opinion": "Share a clear point of view backed by the source.",
+        "founder_story": "Share a practical takeaway for peers and builders.",
+        "how_to": "Give a short, actionable sequence of steps.",
+        "industry_commentary": "Explain why this development matters now.",
+        "x_thread": "Split the insight into a crisp, scannable thread.",
+        "x_post": "Make one sharp observation.",
+        "linkedin_post": "Write a clear professional post with a strong takeaway.",
+        "instagram_caption": "Write a focused caption that stands on its own.",
+        "facebook_post": "Write a straightforward, engaging post.",
+    }.get(content_format, "Share a clear takeaway from the source.")
     title_prefix = {
-        "founder_story": "Founder lesson",
-        "how_to": "How to act on",
-        "opinion": "Opinion",
+        "founder_story": "Founder takeaway",
+        "how_to": "How-to",
+        "opinion": "Perspective",
         "x_thread": "Thread",
-        "educational": "Explainer",
+        "educational": "Breakdown",
     }.get(content_format, "Post")
-    phrase = ""
-    voice_words = _voice(ctx).get("words_to_use") or []
-    if voice_words:
-        phrase = voice_words[variant % len(voice_words)]
-    cta = "If this is useful, save the source and decide whether it belongs in the next post."
-    if phrase:
-        cta = f"{cta} A phrase we can stand behind: {phrase}."
+    cta = "What are you seeing on your team? Share your perspective in the comments."
     hashtags = _hashtags(topic, ctx, platform)
-    core = f"Inference: {ctx['name']} can help {ctx['audience'] or 'its audience'} make sense of '{topic}' without overclaiming."
+    core = f"Why this matters for {ctx['audience'] or 'your audience'}: {trim_text(topic, 180)}"
     fields = {
         "title": trim_text(f"{title_prefix}: {topic}", 140),
         "hook": hook,
@@ -220,26 +214,14 @@ def _hashtags(topic: str, ctx: dict, platform: str) -> list[str]:
 
 
 def _render_body(fields: dict, sources: list, content_format: str, platform: str) -> str:
-    source_lines = []
-    for source in sources:
-        when = "unknown date" if getattr(source, "published_at", None) is None else source.published_at.date().isoformat()
-        source_lines.append(f"- {source.title} ({getattr(source, 'domain', '')}, {when}) {source.url}")
-    block = "\n".join(fields["talking_points"])
-    sources_text = "\n".join(source_lines) or "- No supporting URL was stored."
+    bullet_lines = "\n".join(f"• {point}" for point in fields["talking_points"])
     if content_format in {"x_thread"} or (platform == "x" and content_format == "opinion"):
-        chunks = [fields["hook"], block, fields["core_message"], fields["cta"], "Sources:\n" + sources_text]
+        chunks = [fields["hook"], *fields["talking_points"], fields["cta"]]
         posts = []
         for chunk in chunks:
             posts.extend(_thread_chunks(chunk))
         return "\n\n".join(f"{index}/{len(posts)} {post}" for index, post in enumerate(posts, start=1))
-    lead = {
-        "founder_story": "Practical founder note, not a fabricated story.",
-        "how_to": "A careful way to use this source:",
-        "opinion": "Opinion, kept separate from the source excerpt:",
-        "educational": "What the source gives us:",
-        "industry_commentary": "Commentary:",
-    }.get(content_format, "")
-    parts = [fields["hook"], lead, block, fields["core_message"], fields["cta"], "Sources:", sources_text]
+    parts = [fields["hook"], bullet_lines, fields["core_message"], fields["cta"]]
     if fields["hashtags"] and platform != "x":
         parts.append(" ".join(f"#{tag}" for tag in fields["hashtags"]))
     return "\n\n".join(part for part in parts if part)
@@ -282,15 +264,10 @@ def _fit(body: str, content_format: str, platform: str) -> str:
 def _apply_voice(body: str, ctx: dict) -> str:
     voice = _voice(ctx)
     cleaned = body
-    removed = []
     for phrase in voice.get("words_to_avoid") or []:
         if contains_phrase(cleaned, phrase):
             cleaned = re.sub(re.escape(phrase), "", cleaned, flags=re.IGNORECASE)
-            removed.append(phrase)
-    cleaned = re.sub(r"[ ]{2,}", " ", cleaned).strip()
-    if removed:
-        cleaned += "\n\n(Removed brand-avoided phrasing: " + ", ".join(removed) + ".)"
-    return cleaned
+    return re.sub(r"[ ]{2,}", " ", cleaned).strip()
 
 
 def _voice(ctx: dict) -> dict:
@@ -309,15 +286,17 @@ def _try_llm(opportunity, ctx, sources, content_format, platform, recent) -> dic
 
     voice = _voice(ctx)
     catalog = [
-        {"id": source.id, "title": source.title, "url": source.url, "excerpt": (source.excerpt or "")[:400], "date": source.date_precision}
+        {"id": source.id, "title": source.title, "excerpt": (source.excerpt or "")[:400]}
         for source in sources
     ]
     examples = voice["examples"][:2]
     prior = [{"title": idea.title, "hook": idea.hook} for idea in recent]
     system = (
-        "You draft one social post from supplied sources. Return JSON with keys title, core_message, hook, "
-        "talking_points, cta, hashtags, body, source_ids. Every factual statement must come from an excerpt. "
-        "Mark recommendations as inferences. Never invent citations, numbers, or quotes. "
+        "Write one ready-to-publish social post based on the supplied opportunity and source excerpts. Return JSON with keys title, core_message, hook, "
+        "talking_points, cta, hashtags, body, source_ids. Every factual statement must be supported by an excerpt. "
+        "Keep the body strictly as the post copy: do not include source titles, source names, domains, dates, URLs, citations, a Sources section, "
+        "inference labels, editorial notes, or instructions to the user. Put source IDs only in source_ids; the app displays sources separately after the draft. "
+        "Do not state unsupported implications as facts. Never invent numbers or quotes. "
         "Do not copy the example posts; use them only as voice reference. "
         f"Platform {platform}, format {content_format}, character guidance {PLATFORM_LIMITS.get(platform, 3000)}."
     )
@@ -342,7 +321,9 @@ def _try_llm(opportunity, ctx, sources, content_format, platform, recent) -> dic
     cited = set(data.get("source_ids") or [])
     if not cited or not cited.issubset(allowed_ids):
         return None
-    body = str(data.get("body") or "")
+    body = clean_ready_to_post(str(data.get("body") or ""))
+    if not body:
+        return None
     known_urls = {source.url for source in sources}
     for found in re.findall(r"https?://[^\s)]+", body):
         if found.rstrip(".,") not in known_urls:

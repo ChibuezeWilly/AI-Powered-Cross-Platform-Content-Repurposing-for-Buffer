@@ -1,5 +1,6 @@
 from datetime import datetime
 from typing import Literal
+import unicodedata
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -39,6 +40,42 @@ ContentFormat = Literal[
     "how_to",
     "industry_commentary",
 ]
+
+
+def clean_brand_text(value: str) -> str:
+    if not isinstance(value, str):
+        return value
+    normalized = unicodedata.normalize("NFKC", value)
+    normalized = normalized.replace("\u00a0", " ").replace("\u200b", "").replace("\ufeff", "")
+    lines = [" ".join(line.split()) for line in normalized.replace("\r\n", "\n").replace("\r", "\n").split("\n")]
+    while lines and not lines[0]:
+        lines.pop(0)
+    while lines and not lines[-1]:
+        lines.pop()
+    compact: list[str] = []
+    for line in lines:
+        if line or (compact and compact[-1]):
+            compact.append(line)
+    return "\n".join(compact)
+
+
+def normalize_brand_list(value: list[str] | str, *, split_commas: bool) -> list[str]:
+    if isinstance(value, str):
+        values = value.splitlines() if not split_commas else [value]
+    elif isinstance(value, list):
+        values = value
+    else:
+        return []
+    entries: list[str] = []
+    for item in values:
+        if not isinstance(item, str):
+            continue
+        parts = item.replace("\r\n", "\n").replace("\r", "\n").split(",") if split_commas else item.splitlines()
+        for part in parts:
+            cleaned = clean_brand_text(part)
+            if cleaned and cleaned.casefold() not in {entry.casefold() for entry in entries}:
+                entries.append(cleaned)
+    return entries
 
 
 class RegisterIn(BaseModel):
@@ -89,6 +126,11 @@ class PillarIn(BaseModel):
     name: str = Field(min_length=2, max_length=200)
     description: str = ""
 
+    @field_validator("name", "description", mode="before")
+    @classmethod
+    def clean_pillar_text(cls, value: str) -> str:
+        return clean_brand_text(value)
+
 
 class CadenceSlot(BaseModel):
     platform: Platform
@@ -103,7 +145,7 @@ class BrandWrite(BaseModel):
     industry: str = Field(min_length=2, max_length=200)
     business_description: str = Field(min_length=10)
     product_description: str = Field(min_length=10)
-    target_audience: str = Field(min_length=2)
+    target_audience: list[str] = Field(min_length=1)
     characteristics: str = ""
     problems: str = ""
     questions: str = ""
@@ -120,14 +162,50 @@ class BrandWrite(BaseModel):
     time_window_hours: int = Field(default=72, ge=1, le=720)
     rss_feeds: list[str] = Field(default_factory=list)
     enable_hacker_news: bool = True
-    enable_reddit: bool = False
     timezone: str = "UTC"
     cadence: list[CadenceSlot] = Field(default_factory=list)
+
+    @field_validator(
+        "name",
+        "website",
+        "industry",
+        "business_description",
+        "product_description",
+        "characteristics",
+        "problems",
+        "questions",
+        "geographic_market",
+        "timezone",
+        mode="before",
+    )
+    @classmethod
+    def clean_brand_fields(cls, value: str) -> str:
+        return clean_brand_text(value)
+
+    @field_validator("target_audience", mode="before")
+    @classmethod
+    def normalize_audiences(cls, value: str | list[str]) -> list[str]:
+        return normalize_brand_list(value, split_commas=True)
+
+    @field_validator("topics", "topics_to_avoid", "words_to_use", "words_to_avoid", "example_posts", mode="before")
+    @classmethod
+    def normalize_brand_lists(cls, value: list[str] | str) -> list[str]:
+        return normalize_brand_list(value, split_commas=True)
+
+    @field_validator("platforms", "tones", "goals", mode="before")
+    @classmethod
+    def normalize_choices(cls, value: list[str] | str) -> list[str]:
+        return [item.lower() for item in normalize_brand_list(value, split_commas=True)]
+
+    @field_validator("rss_feeds", mode="before")
+    @classmethod
+    def normalize_feed_whitespace(cls, value: list[str] | str) -> list[str]:
+        return normalize_brand_list(value, split_commas=False)
 
     @field_validator("website")
     @classmethod
     def website_ok(cls, value: str) -> str:
-        text = value.strip()
+        text = clean_brand_text(value)
         if text and not text.startswith(("http://", "https://")):
             raise ValueError("Website must start with http:// or https://")
         return text
@@ -214,9 +292,6 @@ class DecisionIn(BaseModel):
     note: str = ""
 
 
-RepurposePlatform = Literal["linkedin", "x", "threads", "bluesky"]
-
-
 class VoiceProfileRebuildIn(BaseModel):
     samples: list[str] = Field(default_factory=list)
     use_buffer_history: bool = True
@@ -240,11 +315,11 @@ class RepurposeSessionCreate(BaseModel):
     original_content: str = Field(min_length=5, max_length=20000)
     source_media: list[dict] = Field(default_factory=list)
     source_engagement: dict | None = None
-    selected_platforms: list[RepurposePlatform] = Field(min_length=1)
+    selected_platforms: list[str] = Field(min_length=1)
 
 
 class RepurposePlatformsIn(BaseModel):
-    selected_platforms: list[RepurposePlatform] = Field(min_length=1)
+    selected_platforms: list[str] = Field(min_length=1)
 
 
 class VariantEditIn(BaseModel):

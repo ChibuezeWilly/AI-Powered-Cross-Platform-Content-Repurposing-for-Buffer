@@ -1,6 +1,8 @@
 from datetime import datetime
+import re
 
 from app.security import decrypt_json
+from app.textutil import clean_ready_to_post, strip_markdown
 
 from app.models import (
     BrandProfile,
@@ -56,7 +58,11 @@ def brand_out(brand: BrandProfile) -> dict:
         "business_description": brand.business_description,
         "product_description": brand.product_description,
         "onboarding_completed": brand.onboarding_completed,
-        "target_audience": audience.target_audience if audience else "",
+        "target_audience": [
+            item.strip()
+            for item in (audience.target_audience or "").replace("\r", "\n").replace(",", "\n").split("\n")
+            if item.strip()
+        ] if audience else [],
         "characteristics": audience.characteristics if audience else "",
         "problems": audience.problems if audience else "",
         "questions": audience.questions if audience else "",
@@ -76,7 +82,6 @@ def brand_out(brand: BrandProfile) -> dict:
         "time_window_hours": prefs.time_window_hours if prefs else 72,
         "rss_feeds": list(prefs.rss_feeds or []) if prefs else [],
         "enable_hacker_news": prefs.enable_hacker_news if prefs else True,
-        "enable_reddit": prefs.enable_reddit if prefs else False,
         "timezone": prefs.timezone if prefs else "UTC",
         "cadence": list(prefs.cadence or []) if prefs else [],
     }
@@ -152,7 +157,21 @@ def report_out(report: ResearchReport) -> dict:
     }
 
 
-def idea_out(idea: ContentIdea) -> dict:
+def _clean_talking_points(points: list) -> list[str]:
+    cleaned: list[str] = []
+    for item in points or []:
+        text = str(item).strip()
+        if not text or text.lower().startswith("inference:") or text.lower().startswith("no excerpt was stored"):
+            continue
+        text = re.sub(r"(?i)^From\s+[\w.-]+\.[a-z]{2,}(?:\s*\([^)]*\))?\s*:\s*", "", text)
+        text = strip_markdown(text)
+        if text:
+            cleaned.append(text)
+    return cleaned
+
+
+def idea_out(idea: ContentIdea, sources: list[ResearchSource] | None = None) -> dict:
+    core = re.sub(r"(?i)^Inference:\s*", "", idea.core_message or "").strip()
     return {
         "id": idea.id,
         "brand_id": idea.brand_id,
@@ -160,19 +179,20 @@ def idea_out(idea: ContentIdea) -> dict:
         "pillar_id": idea.pillar_id,
         "status": idea.status,
         "title": idea.title,
-        "core_message": idea.core_message,
+        "core_message": core,
         "target_audience": idea.target_audience,
         "audience_problem": idea.audience_problem,
         "angle": idea.angle,
         "hook": idea.hook,
-        "talking_points": list(idea.talking_points or []),
+        "talking_points": _clean_talking_points(list(idea.talking_points or [])),
         "cta": idea.cta,
         "hashtags": list(idea.hashtags or []),
         "platform": idea.platform,
         "format": idea.format,
-        "body": idea.body,
+        "body": clean_ready_to_post(idea.body),
         "notes": idea.notes,
         "source_ids": list(idea.source_ids or []),
+        "sources": [source_out(source) for source in (sources or [])],
         "generation_meta": idea.generation_meta or {},
         "created_at": iso(idea.created_at),
         "updated_at": iso(idea.updated_at),
@@ -290,17 +310,20 @@ def voice_profile_out(profile: VoiceProfile) -> dict:
 
 
 def repurposed_variant_out(variant: RepurposedVariant) -> dict:
-    effective = variant.edited_content if variant.edited_content is not None else variant.generated_content
+    generated = clean_ready_to_post(variant.generated_content)
+    edited = clean_ready_to_post(variant.edited_content) if variant.edited_content is not None else None
+    effective = edited if edited is not None else generated
+    thread_posts = [clean_ready_to_post(post) for post in (variant.thread_posts or [])]
     return {
         "id": variant.id,
         "session_id": variant.session_id,
         "platform": variant.platform,
         "channel_id": variant.channel_id,
-        "generated_content": variant.generated_content,
-        "edited_content": variant.edited_content,
+        "generated_content": generated,
+        "edited_content": edited,
         "effective_content": effective,
         "character_count": len(effective or ""),
-        "thread_posts": list(variant.thread_posts or []),
+        "thread_posts": thread_posts,
         "evaluation": variant.evaluation or {},
         "tone_override": variant.tone_override,
         "version": variant.version,

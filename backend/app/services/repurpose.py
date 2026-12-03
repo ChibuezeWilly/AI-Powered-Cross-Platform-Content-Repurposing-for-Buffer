@@ -26,11 +26,10 @@ from app.services.buffer_sync import (
     refresh_tokens,
     scheduling_type_for,
 )
-from app.textutil import trim_text
+from app.textutil import clean_ready_to_post, trim_text
 
 logger = logging.getLogger("contentradar.repurpose")
 
-SUPPORTED_PLATFORMS = ("linkedin", "x", "threads", "bluesky")
 PLATFORM_LIMITS = {
     "linkedin": 3000,
     "x": 280,
@@ -58,6 +57,19 @@ def normalize_buffer_service(service: str) -> str:
     if value in {"twitter", "x"}:
         return "x"
     return value
+
+
+def _workspace_platforms(db: Session, workspace_id: str) -> set[str]:
+    services = (
+        db.query(BufferChannel.service)
+        .filter(BufferChannel.workspace_id == workspace_id)
+        .all()
+    )
+    return {normalize_buffer_service(service) for (service,) in services if service and service.strip()}
+
+
+def _platform_limit(platform: str) -> int:
+    return PLATFORM_LIMITS.get(platform, 3000)
 
 
 def _split_sentences(text: str) -> list[str]:
@@ -173,6 +185,8 @@ def analyze_source_post(original_content: str, source_platform: str = "") -> dic
         "Return strict JSON with keys: main_topic (string), central_message (string), intended_audience (string), "
         "main_takeaway (string), supporting_points (list of strings), cta (string), writing_tone (string), "
         "content_structure (string), facts_and_claims (list of strings). "
+        "State the original post's specific idea and point of view in central_message, including its reasoning when present; do not reduce it to a broad topic label. "
+        "Keep the supporting points that make the idea meaningful so the generated post can preserve them. "
         "NEVER invent statistics, quotes, names, or claims not explicitly present in the source text."
     )
     user = f"Source platform: {source_platform or 'unspecified'}\n\nOriginal post:\n{cleaned}"
@@ -365,10 +379,17 @@ def _platform_guidelines(platform: str) -> str:
     if platform == "linkedin":
         return "LinkedIn: professional but conversational, strong opening hook, readable paragraph spacing, meaningful insight, appropriate CTA, max 3 hashtags, <= 3000 chars."
     if platform == "x":
-        return "X: concise and direct, strong opening, focused message. Each post MUST be <= 280 chars. If the topic needs more detail, return a multi-post thread in thread_posts (each <= 280 chars)."
+        return (
+            "X: write a complete, substantive post that preserves the original post's specific idea, point of view, and important support. "
+            "When the source has enough substance, use most of the 280-character limit (aim for 230-275 characters); do not reduce it to a slogan, "
+            "generic takeaway, or teaser, and do not add filler. Each post MUST be <= 280 characters. "
+            "If preserving the idea needs more room, return a thread in thread_posts with a strong first post and useful follow-up posts, each <= 280 characters."
+        )
     if platform == "threads":
         return "Threads: conversational and engaging, natural language, clean short paragraphs, avoid formal corporate tone, <= 500 chars."
-    return "Bluesky: concise and conversational, preserve the main insight, <= 300 chars."
+    if platform == "bluesky":
+        return "Bluesky: concise and conversational, preserve the main insight, <= 300 chars."
+    return f"{platform.title()}: adapt the content to this platform's native style, audience, and post format. Keep it clear, engaging, and faithful to the source."
 
 
 def _fallback_generate_platform(
@@ -397,15 +418,26 @@ def _fallback_generate_platform(
         return text, []
 
     if platform == "x":
-        lead = trim_text(f"{tone_prefix}{central}", 270)
         if len(points) >= 2:
+            first_support = points[0]
+            lead = trim_text(f"{tone_prefix}{central}", 220)
+            support_room = max(0, 280 - len(lead) - 3)
+            if support_room:
+                lead = f"{lead} — {trim_text(first_support, support_room)}"
             thread = [lead]
-            for idx, pt in enumerate(points[:3], start=2):
+            for idx, pt in enumerate(points[1:4], start=2):
                 thread.append(trim_text(f"{idx}/ {pt}", 275))
             if takeaway and takeaway != central:
                 thread.append(trim_text(f"{len(thread) + 1}/ {takeaway}", 275))
             return thread[0], thread
-        return lead, []
+        support = points[0] if points else takeaway
+        if support and support != central:
+            lead = trim_text(f"{tone_prefix}{central}", 220)
+            support_room = max(0, 280 - len(lead) - 3)
+            if support_room:
+                return f"{lead} — {trim_text(support, support_room)}", []
+            return trim_text(f"{tone_prefix}{central}", 280), []
+        return trim_text(f"{tone_prefix}{central}", 280), []
 
     if platform == "threads":
         second = points[0] if points else takeaway
@@ -414,9 +446,18 @@ def _fallback_generate_platform(
             body += f"\n\n{cta}"
         return trim_text(body, PLATFORM_LIMITS["threads"]), []
 
-    # bluesky
-    insight = takeaway if takeaway and len(takeaway) < len(central) else central
-    return trim_text(f"{tone_prefix}{insight}", PLATFORM_LIMITS["bluesky"]), []
+    if platform == "bluesky":
+        insight = takeaway if takeaway and len(takeaway) < len(central) else central
+        return trim_text(f"{tone_prefix}{insight}", _platform_limit(platform)), []
+
+    parts = [f"{tone_prefix}{central}"]
+    if points:
+        parts.append("\n".join(f"• {point}" for point in points[:3]))
+    if takeaway and takeaway != central:
+        parts.append(takeaway)
+    if cta:
+        parts.append(cta)
+    return trim_text("\n\n".join(parts), _platform_limit(platform)), []
 
 
 def _generate_one_variant(
@@ -427,11 +468,13 @@ def _generate_one_variant(
     tone_override: str | None = None,
     approach: str | None = None,
 ) -> tuple[str, list[str]]:
-    limit = PLATFORM_LIMITS[platform]
+    limit = _platform_limit(platform)
     system = (
         f"Adapt the analysed post into a native {platform} post. "
         f"{_platform_guidelines(platform)} "
-        "Preserve the author's intent and voice. Do NOT invent statistics, names, or claims not in the analysis. "
+        "Write the actual post around the original post's central idea and perspective; do not substitute a generic summary of its topic. "
+        "Preserve the author's intent and voice. Do NOT invent statistics, names, or claims not in the source or analysis. "
+        "Keep the output strictly as ready-to-publish post copy. Do not include source notes, citations, URLs, inference labels, editorial comments, or instructions. "
         "Return strict JSON with keys: content (string), thread_posts (list of strings, only populated for X threads when needed)."
     )
     voice_summary = {
@@ -447,16 +490,42 @@ def _generate_one_variant(
         f"Approach: {approach or 'platform-native adaptation'}\n"
         f"Voice profile: {voice_summary}\n"
         f"Source analysis: {analysis}\n"
-        f"Original post: {trim_text(original_content, 1500)}"
+        f"Original post: {trim_text(original_content, 4000)}"
     )
     res = complete_json(system, user, f"repurpose_{platform}")
     data = res.data or {}
-    content = str(data.get("content") or "").strip()
-    thread_posts = [trim_text(str(p).strip(), PLATFORM_LIMITS["x"]) for p in (data.get("thread_posts") or []) if str(p).strip()]
+    content = clean_ready_to_post(str(data.get("content") or ""))
+    thread_posts = [
+        trim_text(clean_ready_to_post(str(post)), _platform_limit("x"))
+        for post in (data.get("thread_posts") or [])
+        if clean_ready_to_post(str(post))
+    ]
+    if platform == "x" and len(original_content.strip()) >= 180 and len(content) < 200:
+        expanded = complete_json(
+            "Rewrite this as a complete, useful X post, not a short teaser. Use 230-275 characters when the source supports it, "
+            "never exceed 280, and preserve the original's specific idea, reasoning, and useful detail. Do not add filler or unsupported claims. "
+            "If it genuinely needs multiple posts to preserve the idea, return a thread in thread_posts. Keep all output as ready-to-publish copy only. "
+            "Return JSON with content and thread_posts.",
+            f"Tone override: {tone_override or 'none'}\nVoice profile: {voice_summary}\n"
+            f"Original post:\n{trim_text(original_content, 4000)}\n\nSource analysis:\n{analysis}\n\nToo-short first attempt:\n{content}",
+            "repurpose_x_expand",
+        )
+        expanded_data = expanded.data or {}
+        expanded_content = clean_ready_to_post(str(expanded_data.get("content") or ""))
+        expanded_posts = [
+            trim_text(clean_ready_to_post(str(post)), 280)
+            for post in (expanded_data.get("thread_posts") or [])
+            if clean_ready_to_post(str(post))
+        ]
+        candidate = expanded_posts[0] if expanded_posts else expanded_content
+        if len(candidate) > len(content):
+            content = trim_text(candidate, 280)
+            thread_posts = expanded_posts
     if not content:
-        return _fallback_generate_platform(platform, original_content, analysis, voice, tone_override=tone_override)
+        fallback, fallback_thread = _fallback_generate_platform(platform, original_content, analysis, voice, tone_override=tone_override)
+        return clean_ready_to_post(fallback), [clean_ready_to_post(post) for post in fallback_thread]
     if platform == "x" and thread_posts:
-        content = trim_text(thread_posts[0], PLATFORM_LIMITS["x"])
+        content = trim_text(thread_posts[0], _platform_limit("x"))
     else:
         content = trim_text(content, limit)
     return content, thread_posts
@@ -475,7 +544,7 @@ def evaluate_variant(
     analysis: dict,
     voice: VoiceProfile,
 ) -> dict:
-    limit = PLATFORM_LIMITS[platform]
+    limit = _platform_limit(platform)
     effective_posts = thread_posts if (platform == "x" and thread_posts) else [content]
     over_limit = any(len(p) > limit for p in effective_posts)
     lowered = content.lower()
@@ -543,9 +612,14 @@ def create_repurpose_session(
     user_id: str,
     payload: dict,
 ) -> RepurposeSession:
-    platforms = [p for p in payload["selected_platforms"] if p in SUPPORTED_PLATFORMS]
+    available = _workspace_platforms(db, workspace_id)
+    platforms = list(dict.fromkeys(
+        normalize_buffer_service(platform)
+        for platform in payload["selected_platforms"]
+        if normalize_buffer_service(platform) in available
+    ))
     if not platforms:
-        raise BufferError("Select at least one supported platform (linkedin, x, threads, bluesky).")
+        raise BufferError("Select at least one platform connected to your Buffer account.")
 
     session = RepurposeSession(
         workspace_id=workspace_id,
@@ -578,9 +652,14 @@ def generate_variants_for_session(
     *,
     platforms: list[str] | None = None,
 ) -> RepurposeSession:
-    chosen = [p for p in (platforms or session.selected_platforms) if p in SUPPORTED_PLATFORMS]
+    available = _workspace_platforms(db, session.workspace_id)
+    chosen = list(dict.fromkeys(
+        normalize_buffer_service(platform)
+        for platform in (platforms or session.selected_platforms)
+        if normalize_buffer_service(platform) in available
+    ))
     if not chosen:
-        raise BufferError("Select at least one supported platform.")
+        raise BufferError("Select at least one platform connected to your Buffer account.")
     session.selected_platforms = chosen
     session.status = "generating"
     db.commit()
@@ -675,7 +754,7 @@ def edit_variant(
     channel_id: str | None = None,
 ) -> RepurposedVariant:
     voice = get_or_build_voice_profile(db, session.workspace_id, session.user_id)
-    variant.edited_content = content
+    variant.edited_content = clean_ready_to_post(content)
     if thread_posts is not None:
         variant.thread_posts = thread_posts
     if channel_id is not None:
@@ -784,8 +863,10 @@ def submit_variants_to_buffer(
             db.commit()
             continue
 
-        effective_text = (variant.edited_content if variant.edited_content is not None else variant.generated_content).strip()
-        limit = PLATFORM_LIMITS[variant.platform]
+        effective_text = clean_ready_to_post(
+            variant.edited_content if variant.edited_content is not None else variant.generated_content
+        )
+        limit = _platform_limit(variant.platform)
         posts_to_send = variant.thread_posts if (variant.platform == "x" and variant.thread_posts) else [effective_text]
         if any(not p.strip() or len(p) > limit for p in posts_to_send):
             variant.submission_status = "failed"

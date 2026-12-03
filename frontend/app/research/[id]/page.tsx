@@ -1,8 +1,9 @@
 "use client";
 
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import Shell from "@/components/Shell";
+import LoadingScreen from "@/components/LoadingScreen";
 import { api } from "@/lib/api";
 
 type Source = { id: string; title: string; url: string; domain: string; published_at: string | null; excerpt: string };
@@ -27,24 +28,42 @@ type Payload = {
 
 export default function RunPage() {
   const params = useParams<{ id: string }>();
+  const router = useRouter();
   const [data, setData] = useState<Payload | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [controlBusy, setControlBusy] = useState(false);
+
+  async function deleteRun() {
+    if (!window.confirm("Delete this research and its report, queries, sources, and opportunities? Existing drafts will be kept.")) return;
+    setControlBusy(true);
+    setError("");
+    try {
+      await api(`/api/v1/research/runs/${params.id}`, { method: "DELETE" });
+      router.push("/research");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not delete this research.");
+    } finally {
+      setControlBusy(false);
+    }
+  }
 
   useEffect(() => {
     let timer = 0;
+    let active = true;
     const pull = () =>
       api<Payload>(`/api/v1/research/runs/${params.id}`)
         .then((payload) => {
+          if (!active) return;
           setData(payload);
-          if (payload.run.status === "queued" || payload.run.status === "running") {
+          if (["queued", "running", "pausing", "stopping"].includes(payload.run.status)) {
             timer = window.setTimeout(pull, 2000);
           }
         })
-        .catch((err: Error) => setError(err.message));
-    pull();
-    return () => window.clearTimeout(timer);
-  }, [params.id]);
+        .catch((err: Error) => { if (active) setError(err.message); });
+    if (!data || ["queued", "running", "pausing", "stopping"].includes(data.run.status)) pull();
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [params.id, data?.run.status]);
 
   async function generate(opportunityId: string) {
     setNotice("");
@@ -60,37 +79,93 @@ export default function RunPage() {
     }
   }
 
+  async function control(action: "pause" | "restart" | "stop") {
+    setControlBusy(true);
+    setError("");
+    try {
+      const run = await api<Payload["run"]>(`/api/v1/research/runs/${params.id}/${action}`, { method: "POST" });
+      setData((current) => current ? { ...current, run } : current);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not update the research run.");
+    } finally {
+      setControlBusy(false);
+    }
+  }
+
+  if (!data && !error) return <LoadingScreen />;
+
   return (
     <Shell title="Research run">
+      <div className="actions">
+        <button className="ghost" type="button" onClick={() => router.push("/research")}>← Back to research</button>
+      </div>
       {error ? <p className="error">{error}</p> : null}
       {notice ? <p className="ok">{notice}</p> : null}
-      {!data ? <p className="muted">Loading the run…</p> : null}
       {data ? (
         <div className="stack">
           <section className="card">
             <h2>{data.run.status}</h2>
             <p className="muted">{data.run.stage} · {data.run.progress}%</p>
             {data.run.error ? <p className="error">{data.run.error}</p> : null}
+            <div className="actions">
+              {["queued", "running"].includes(data.run.status) ? <button className="ghost" type="button" disabled={controlBusy} onClick={() => control("pause")}>Pause research</button> : null}
+              {data.run.status === "paused" ? <button className="primary" type="button" disabled={controlBusy} onClick={() => control("restart")}>Restart research</button> : null}
+              {["queued", "running", "paused"].includes(data.run.status) ? <button className="warn" type="button" disabled={controlBusy} onClick={() => control("stop")}>Stop research</button> : null}
+              <button className="warn" type="button" disabled={controlBusy || ["queued", "running", "pausing", "stopping"].includes(data.run.status)} onClick={deleteRun}>
+                {["queued", "running", "pausing", "stopping"].includes(data.run.status) ? "Stop before deleting" : "Delete research"}
+              </button>
+            </div>
             {data.run.limitations.map((note, index) => (
               <p key={index} className="muted">{note.source}: {note.message}</p>
             ))}
           </section>
           {data.opportunities.map((opportunity) => (
-            <article key={opportunity.id} className="card stack">
-              <h2>{opportunity.topic}</h2>
-              <p>Heuristic match {Math.round((opportunity.scores.composite || 0) * 100)} / 100. This is not a prediction of reach.</p>
-              <p>{opportunity.explanation}</p>
-              <p>{opportunity.why_it_matters}</p>
-              <p>{opportunity.audience_reason}</p>
-              <p className="muted">{opportunity.score_explanation}</p>
-              <ul>
-                {opportunity.angles.map((angle) => <li key={angle}>{angle}</li>)}
-              </ul>
-              {opportunity.sources.map((source) => (
-                <p key={source.id}><a href={source.url}>{source.title}</a> <span className="muted">{source.domain}</span></p>
-              ))}
-              <button className="primary" type="button" onClick={() => generate(opportunity.id)}>Create drafts</button>
-            </article>
+            <div key={opportunity.id} className="stack">
+              <article className="card stack">
+                <div className="row" style={{ justifyContent: "space-between" }}>
+                  <h2>{opportunity.topic}</h2>
+                  <span className="pill">Evidence match {Math.round((opportunity.scores.composite || 0) * 100)} / 100</span>
+                </div>
+                <div>
+                  <label>Post idea</label>
+                  <p>{opportunity.explanation}</p>
+                </div>
+                <div>
+                  <label>Why it matters</label>
+                  <p>{opportunity.why_it_matters}</p>
+                </div>
+                <div>
+                  <label>Why it fits the audience</label>
+                  <p>{opportunity.audience_reason}</p>
+                </div>
+                <p className="muted">{opportunity.score_explanation}</p>
+                {opportunity.angles.length > 0 ? (
+                  <div>
+                    <label>Suggested ways to write about it</label>
+                    <ol>
+                      {opportunity.angles.map((angle) => <li key={angle}>{angle}</li>)}
+                    </ol>
+                  </div>
+                ) : null}
+                <div className="actions">
+                  <button className="primary" type="button" onClick={() => generate(opportunity.id)}>Create drafts</button>
+                </div>
+              </article>
+              {opportunity.sources.length > 0 ? (
+                <section className="card stack">
+                  <label>Sources for this idea ({opportunity.sources.length})</label>
+                  <ul>
+                    {opportunity.sources.map((source) => (
+                      <li key={source.id}>
+                        <a href={source.url} target="_blank" rel="noreferrer"><strong>{source.title}</strong></a>
+                        <span className="muted"> — {source.domain}{source.published_at ? ` · ${new Date(source.published_at).toLocaleDateString()}` : ""}</span>
+                        {source.excerpt ? <p className="muted">{source.excerpt}</p> : null}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ) : null}
+            </div>
           ))}
           {data.report ? (
             <section className="card">

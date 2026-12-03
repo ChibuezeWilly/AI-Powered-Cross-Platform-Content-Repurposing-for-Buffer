@@ -5,7 +5,7 @@ from app.jobs import run_research_job
 
 
 async def research_run(ctx, run_id: str) -> None:
-    run_research_job(run_id)
+    run_research_job(run_id, expected_execution="arq")
 
 
 class WorkerSettings:
