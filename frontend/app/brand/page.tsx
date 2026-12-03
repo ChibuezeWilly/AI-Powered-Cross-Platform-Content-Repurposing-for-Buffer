@@ -139,17 +139,39 @@ export default function BrandPage() {
   const [error, setError] = useState("");
 
   useEffect(() => {
-    const key = draftKey();
-    const savedDraft = parseDraft(localStorage.getItem(key) || "");
-    if (savedDraft && !savedDraft.brandId) {
-      setForm(savedDraft.form);
-      setView(savedDraft.view);
-      setDirty(true);
-    } else {
-      // Saved profiles remain available to research, but never repopulate this create form.
-      localStorage.removeItem(key);
+    let cancelled = false;
+    async function loadProfileForEdit() {
+      const editingBrandId = new URLSearchParams(window.location.search).get("id");
+      if (editingBrandId) {
+        try {
+          const brand = await api<Brand>(`/api/v1/brands/${encodeURIComponent(editingBrandId)}`);
+          if (cancelled) return;
+          setBrandId(brand.id);
+          setForm(formFromBrand(brand));
+          setView("form");
+          setDirty(false);
+        } catch (err) {
+          if (!cancelled) setError(err instanceof Error ? err.message : "Could not load this brand.");
+        } finally {
+          if (!cancelled) setReady(true);
+        }
+        return;
+      }
+
+      const key = draftKey();
+      const savedDraft = parseDraft(localStorage.getItem(key) || "");
+      if (savedDraft && !savedDraft.brandId) {
+        setForm(savedDraft.form);
+        setView(savedDraft.view);
+        setDirty(true);
+      } else {
+        // Saved profiles remain available to research, but never repopulate this create form.
+        localStorage.removeItem(key);
+      }
+      setReady(true);
     }
-    setReady(true);
+    void loadProfileForEdit();
+    return () => { cancelled = true; };
   }, []);
 
   useEffect(() => {
@@ -264,7 +286,7 @@ export default function BrandPage() {
         <div className="brand-error-overlay">
           <section className="brand-error-popup" role="alertdialog" aria-modal="true" aria-labelledby="brand-error-title" aria-describedby="brand-error-message">
             <button className="brand-error-close" type="button" aria-label="Close error message" onClick={() => setError("")}>&times;</button>
-            <h2 id="brand-error-title">Could not save brand</h2>
+            <h2 id="brand-error-title">Brand profile issue</h2>
             <p id="brand-error-message">{error}</p>
           </section>
         </div>

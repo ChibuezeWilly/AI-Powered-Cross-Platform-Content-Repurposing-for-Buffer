@@ -61,6 +61,12 @@
   .spread { @apply justify-between; }
   .brand-actions { @apply mt-6 flex flex-row flex-wrap items-center gap-3 border-t border-line pt-5; }
   .brand-preview { @apply relative; padding-top: 3.5rem; }
+  .home-brand-button { @apply w-full rounded-xl border border-line bg-white px-4 py-3 text-left hover:border-accent; }
+  .home-brand-action { @apply float-right text-sm text-accent-ink underline; }
+  .brand-dialog-backdrop { @apply fixed inset-0 grid place-items-center overflow-y-auto bg-black/45 p-4; z-index: 50; }
+  .brand-dialog { @apply relative my-auto w-full max-w-3xl; padding-top: 2rem; }
+  .brand-dialog-content { @apply mt-4 max-h-[65vh] overflow-y-auto pr-2; }
+  .brand-dialog .brand-actions { @apply sticky bottom-0 bg-card; }
   .preview-close { @apply absolute right-4 top-4 flex h-10 w-10 items-center justify-center rounded-full border border-line bg-white text-2xl text-muted hover:text-ink; }
   .preview-field { @apply border-b border-line py-3; }
   .preview-field h3 { @apply mb-1 text-xs font-semibold uppercase tracking-wider text-muted; }

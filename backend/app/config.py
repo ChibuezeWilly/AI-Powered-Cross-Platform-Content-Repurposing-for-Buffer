@@ -9,7 +9,7 @@ class Settings(BaseSettings):
     secret_key: str
     token_encryption_key: str = ""
     database_url: str
-    redis_url: str = "redis://default:7l48GzeeJCTgxZrgan1u8dQNab7jdKVd@redis-11603.c256.us-east-1-2.ec2.cloud.redislabs.com:11603"
+    redis_url: str = "redis://localhost:6379/0"
     research_inline: bool = False
     cors_origins: str = "http://localhost:3000"
     public_app_url: str = "http://localhost:3000"
