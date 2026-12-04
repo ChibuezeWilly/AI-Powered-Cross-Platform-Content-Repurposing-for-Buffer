@@ -251,8 +251,8 @@ export default function BrandPage() {
         hour: Number(extracted.hour ?? current.hour),
       }));
       setDirty(true);
-      setView("form");
-      setMessage("Profile details added to the form. Review and edit them before saving.");
+      setView("preview");
+      setMessage("Review the profile preview, then save it or edit the details.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not read the profile.");
     } finally {
@@ -366,7 +366,7 @@ export default function BrandPage() {
           deleting={deleting}
           saving={saving}
           onClose={() => { setView("form"); setMessage(""); }}
-          onEdit={() => { setView("form"); setMessage(""); }}
+          onEdit={() => { setImportSource("manual"); setView("form"); setMessage(""); }}
           onSave={saveBrand}
           onDeletePrompt={() => setConfirmDelete(true)}
           onCancelDelete={() => setConfirmDelete(false)}
@@ -393,7 +393,13 @@ export default function BrandPage() {
                 <label htmlFor="profile-import">Paste your brand profile (optional)</label>
                 <FieldHint id="profile-import-hint">Paste a structured brief like the First Signal example. AI will map it into the fields below; you can still edit everything.</FieldHint>
                 <textarea id="profile-import" aria-describedby="profile-import-hint" value={profileText} onChange={(event) => setProfileText(event.target.value)} placeholder="Paste your brand name, business description, audiences, content pillars, voice, and research preferences..." rows={8} />
-                <button className="primary" type="button" onClick={importProfile} disabled={importing || !profileText.trim()}>{importing ? "Reading profile..." : "Use AI to fill the form"}</button>
+                <div className="setup-preview" aria-live="polite">
+                  <h3>Paste preview</h3>
+                  <p>{profileText.trim() || "Your pasted brand profile will appear here."}</p>
+                </div>
+                <div className="actions setup-actions">
+                  <button className="primary" type="button" onClick={importProfile} disabled={importing || !profileText.trim()}>{importing ? "Building preview..." : "Preview brand"}</button>
+                </div>
               </>
             ) : importSource === "website" ? (
               <>
@@ -406,11 +412,23 @@ export default function BrandPage() {
                 <input id="website-offer" value={websiteOffer} onChange={(event) => setWebsiteOffer(event.target.value)} placeholder="What you offer" />
                 <label htmlFor="website-research">Research focus (optional)</label>
                 <textarea id="website-research" value={websiteResearchFocus} onChange={(event) => setWebsiteResearchFocus(event.target.value)} placeholder="Topics, market changes, or questions to research" rows={3} />
-                <button className="primary" type="button" onClick={importProfile} disabled={importing || !profileUrl.trim()}>{importing ? "Reading website..." : "Read website with AI"}</button>
+                <div className="setup-preview" aria-live="polite">
+                  <h3>Website research preview</h3>
+                  <dl>
+                    <dt>Website</dt><dd>{profileUrl.trim() || "No website entered yet."}</dd>
+                    {websiteAudience.trim() ? <><dt>Target audience</dt><dd>{websiteAudience}</dd></> : null}
+                    {websiteOffer.trim() ? <><dt>Product or service</dt><dd>{websiteOffer}</dd></> : null}
+                    {websiteResearchFocus.trim() ? <><dt>Research focus</dt><dd>{websiteResearchFocus}</dd></> : null}
+                  </dl>
+                </div>
+                <div className="actions setup-actions">
+                  <button className="primary" type="button" onClick={importProfile} disabled={importing || !profileUrl.trim()}>{importing ? "Building preview..." : "Preview brand"}</button>
+                </div>
               </>
             ) : null}
           </section>
 
+          {importSource === "manual" ? <>
           <label htmlFor="name">Brand name</label>
           <FieldHint id="name-hint">Enter the name as you want it displayed.</FieldHint>
           <input id="name" aria-describedby="name-hint" value={form.name} onChange={(event) => update("name", event.target.value)} required minLength={2} />
@@ -522,6 +540,7 @@ export default function BrandPage() {
             <button className="primary" type="submit">Preview brand</button>
             {brandId ? <button className="ghost" type="button" onClick={() => { setForm(emptyForm()); setBrandId(null); setDirty(true); setError(""); }}>Start a new brand</button> : null}
           </div>
+          </> : null}
         </form>
       )}
     </Shell>

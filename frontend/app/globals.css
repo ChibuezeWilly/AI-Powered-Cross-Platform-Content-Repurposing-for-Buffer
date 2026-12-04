@@ -77,6 +77,12 @@
   .brand-entry-tabs { @apply mb-4 flex flex-row flex-wrap justify-start gap-2; }
   .brand-entry-tabs button { @apply min-h-0 w-auto px-3 py-1.5 text-sm; }
   .brand-entry-tabs button[aria-pressed="true"] { @apply bg-accent text-white; }
+  .setup-preview { @apply mt-4 rounded-xl border border-line bg-white p-4; }
+  .setup-preview h3 { @apply mb-2 text-sm font-semibold; }
+  .setup-preview p { @apply m-0 whitespace-pre-wrap break-words text-sm leading-6 text-muted; }
+  .setup-preview dl { @apply m-0 grid grid-cols-[minmax(7rem,auto)_1fr] gap-x-3 gap-y-1 text-sm; }
+  .setup-preview dt { @apply font-semibold text-muted; }
+  .setup-preview dd { @apply m-0 break-words; }
   .key-input-row { @apply flex items-center gap-2; }
   .key-input-row input { @apply min-w-0 flex-1; }
   .copy-key { @apply flex h-10 w-10 shrink-0 items-center justify-center p-0 text-lg; }
