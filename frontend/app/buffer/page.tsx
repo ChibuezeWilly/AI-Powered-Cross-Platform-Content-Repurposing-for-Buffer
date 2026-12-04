@@ -31,6 +31,7 @@ function BufferScreen() {
   const [gaps, setGaps] = useState<Gap[]>([]);
   const [gapNote, setGapNote] = useState("");
   const [apiKey, setApiKey] = useState("");
+  const [keyCopied, setKeyCopied] = useState(false);
   const [editingKey, setEditingKey] = useState(false);
   const [busy, setBusy] = useState(false);
   const [ideaId, setIdeaId] = useState("");
@@ -184,15 +185,22 @@ function BufferScreen() {
           {status?.last_error ? <p className="error">{status.last_error}</p> : null}
           {!status?.has_api_key || editingKey ? (
             <form onSubmit={saveKey}>
+              {keyCopied ? <p className="ok key-copied" role="status">Copied</p> : null}
               <label htmlFor="key">Personal API key</label>
-              <input
-                id="key"
-                type="password"
-                placeholder={editingKey ? "Enter new Buffer API key" : "Paste your Buffer API key"}
-                value={apiKey}
-                onChange={(event) => setApiKey(event.target.value)}
-                required
-              />
+              <div className="key-input-row">
+                <input
+                  id="key"
+                  type="password"
+                  placeholder={editingKey ? "Enter new Buffer API key" : "Paste your Buffer API key"}
+                  value={apiKey}
+                  onChange={(event) => { setApiKey(event.target.value); setKeyCopied(false); }}
+                  required
+                />
+                <button className="ghost copy-key" type="button" aria-label="Copy Buffer API key" title="Copy key" disabled={!apiKey} onClick={async () => {
+                  try { await navigator.clipboard.writeText(apiKey); setKeyCopied(true); }
+                  catch { setError("Could not copy the key. Check clipboard permissions."); }
+                }}>▢</button>
+              </div>
               <div className="actions">
                 <button className="primary" type="submit" disabled={busy || !apiKey.trim()}>
                   {editingKey ? "Save changes" : "Save"}

@@ -232,8 +232,9 @@ class BrandWrite(BaseModel):
 class BrandProfileImport(BaseModel):
     profile_text: str = Field(default="", max_length=30000)
     website_url: str = Field(default="", max_length=2048)
+    context: str = Field(default="", max_length=5000)
 
-    @field_validator("profile_text", "website_url", mode="before")
+    @field_validator("profile_text", "website_url", "context", mode="before")
     @classmethod
     def clean_import_text(cls, value: str) -> str:
         return clean_brand_text(value)

@@ -74,6 +74,13 @@
   .preview-field ul, .preview-field ol { @apply mb-1 mt-1 space-y-1 pl-6; }
   .choice-field { @apply mt-5 min-w-0 border-0 p-0; }
   .choice-grid { @apply grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4; }
+  .brand-entry-tabs { @apply mb-4 flex flex-row flex-wrap justify-start gap-2; }
+  .brand-entry-tabs button { @apply min-h-0 w-auto px-3 py-1.5 text-sm; }
+  .brand-entry-tabs button[aria-pressed="true"] { @apply bg-accent text-white; }
+  .key-input-row { @apply flex items-center gap-2; }
+  .key-input-row input { @apply min-w-0 flex-1; }
+  .copy-key { @apply flex h-10 w-10 shrink-0 items-center justify-center p-0 text-lg; }
+  .key-copied { @apply mb-1 mt-0 text-sm; }
   .choice-option { @apply m-0 flex items-center gap-2 rounded-lg border border-line bg-white px-3 py-2 normal-case tracking-normal; }
   .choice-option input { @apply m-0 w-auto; }
   .checkbox-label { @apply flex items-center gap-2 normal-case tracking-normal; }

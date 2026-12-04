@@ -153,6 +153,9 @@ export default function BrandPage() {
   const [importSource, setImportSource] = useState<ImportSource>("manual");
   const [profileText, setProfileText] = useState("");
   const [profileUrl, setProfileUrl] = useState("");
+  const [websiteAudience, setWebsiteAudience] = useState("");
+  const [websiteOffer, setWebsiteOffer] = useState("");
+  const [websiteResearchFocus, setWebsiteResearchFocus] = useState("");
   const [importing, setImporting] = useState(false);
 
   useEffect(() => {
@@ -218,7 +221,7 @@ export default function BrandPage() {
     try {
       const result = await api<{ profile: Record<string, unknown> }>("/api/v1/brands/import-profile", {
         method: "POST",
-        body: JSON.stringify(importSource === "website" ? { website_url: profileUrl } : { profile_text: profileText }),
+        body: JSON.stringify(importSource === "website" ? { website_url: profileUrl, context: [websiteAudience && `Target audience: ${websiteAudience}`, websiteOffer && `Product or service: ${websiteOffer}`, websiteResearchFocus && `Research focus: ${websiteResearchFocus}`].filter(Boolean).join("\n") } : { profile_text: profileText }),
       });
       const extracted = result.profile;
       setForm((current) => ({
@@ -380,7 +383,7 @@ export default function BrandPage() {
                 <FieldHint id="profile-entry-hint">Fill the fields in yourself, paste a complete brand brief, or let AI read a website and suggest profile details.</FieldHint>
               </div>
             </div>
-            <div className="choice-grid" role="group" aria-describedby="profile-entry-hint">
+            <div className="brand-entry-tabs" role="group" aria-describedby="profile-entry-hint">
               <button className="ghost" type="button" aria-pressed={importSource === "manual"} onClick={() => setImportSource("manual")}>Fill in manually</button>
               <button className="ghost" type="button" aria-pressed={importSource === "text"} onClick={() => setImportSource("text")}>Paste a brand profile</button>
               <button className="ghost" type="button" aria-pressed={importSource === "website"} onClick={() => setImportSource("website")}>Read a website with AI</button>
@@ -397,6 +400,12 @@ export default function BrandPage() {
                 <label htmlFor="profile-url">Website URL</label>
                 <FieldHint id="profile-url-hint">AI will read the public page and suggest profile details. Review every suggestion before saving.</FieldHint>
                 <input id="profile-url" aria-describedby="profile-url-hint" type="url" value={profileUrl} onChange={(event) => setProfileUrl(event.target.value)} placeholder="https://example.com" />
+                <label htmlFor="website-audience">Target audience (optional)</label>
+                <input id="website-audience" value={websiteAudience} onChange={(event) => setWebsiteAudience(event.target.value)} placeholder="e.g. independent financial advisers" />
+                <label htmlFor="website-offer">Product or service (optional)</label>
+                <input id="website-offer" value={websiteOffer} onChange={(event) => setWebsiteOffer(event.target.value)} placeholder="What you offer" />
+                <label htmlFor="website-research">Research focus (optional)</label>
+                <textarea id="website-research" value={websiteResearchFocus} onChange={(event) => setWebsiteResearchFocus(event.target.value)} placeholder="Topics, market changes, or questions to research" rows={3} />
                 <button className="primary" type="button" onClick={importProfile} disabled={importing || !profileUrl.trim()}>{importing ? "Reading website..." : "Read website with AI"}</button>
               </>
             ) : null}
