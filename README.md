@@ -16,19 +16,61 @@ A 1-2 minute screen recording showing the product working will be added here:
 
 ## **3. Screenshots**
 
-These are screenshots of the running product. The screenshots that contained account details or Buffer credentials are intentionally not included.
+The gallery follows the product from account setup through brand configuration, research, Buffer setup, and content repurposing.
 
-### Brand profile setup
+### Account and workspace
 
-![The brand profile form, where a user describes their business, audience, pillars, platforms, and research preferences](docs/screenshots/brand-profile.png)
+Sign in to return to a workspace, or create an account to start configuring a brand and researching content.
 
-### Ideas and drafts
+![Login screen for returning Content Radar users](<docs/screenshots/Screenshot 2026-12-04 130002.png>)
 
-![The ideas page, where researched opportunities become reviewable post drafts](docs/screenshots/ideas-page.png)
+![Registration screen for creating a Content Radar account](<docs/screenshots/Screenshot 2026-12-04 130040.png>)
 
-### Repurpose workflow
+The workspace is the starting point after sign-in. It organizes brands and shows recent research activity.
 
-![The repurpose page, where a user chooses source content and connected destination platforms](docs/screenshots/repurpose-workflow.png)
+![Workspace overview showing brand setup and recent research](<docs/screenshots/Screenshot 2026-12-04 130104.png>)
+
+### Brand profile
+
+The brand profile captures the information used to tailor research and content: business and product details, audience needs, and the problems the brand helps solve.
+
+![Brand profile form for describing the business, product, and audience](<docs/screenshots/Screenshot 2026-12-04 130127.png>)
+
+The profile also records audience questions and content pillars, giving research and draft generation themes to follow.
+
+![Brand profile fields for audience questions and content pillars](<docs/screenshots/Screenshot 2026-12-04 130137.png>)
+
+Users can choose preferred platforms and tones, and provide voice and topic guidance for the brand.
+
+![Brand preferences for platforms, tones, and writing voice](<docs/screenshots/Screenshot 2026-12-04 130303.png>)
+
+The remaining profile settings include posting cadence and RSS feeds that can be included as research sources.
+
+![Brand settings for cadence and RSS research feeds](<docs/screenshots/Screenshot 2026-12-04 130401.png>)
+
+### Research and ideas
+
+Start a research run for a selected brand and follow its progress as the system gathers and evaluates relevant material.
+
+![Research page for starting and tracking a brand research run](<docs/screenshots/Screenshot 2026-12-04 130732.png>)
+
+Qualified findings become ideas and draft posts that can be reviewed before approval.
+
+![Post Ideas and Drafts page for reviewing research-backed content](<docs/screenshots/Screenshot 2026-12-04 130752.png>)
+
+### Buffer and repurposing
+
+The repurpose workflow lets users choose an approved idea, a Buffer post, or manual text as a source. The writing voice panel describes learned style and accepts writing samples to improve platform drafts.
+
+![Repurpose Content screen with source choices and the Writing Voice Profile](<docs/screenshots/Screenshot 2026-12-04 130850.png>)
+
+Connect Buffer and choose whether approved content should be saved as a draft or added to the queue.
+
+![Buffer connection and approved content submission controls](<docs/screenshots/Screenshot 2026-12-04 130916.png>)
+
+After choosing a source and destination platforms, users can analyze the content, create editable versions, and review the writing voice used to guide them.
+
+![Repurpose workflow showing source selection and voice guidance](<docs/screenshots/Screenshot 2026-12-04 131602.png>)
 
 ## **4. Key capabilities**
 
@@ -222,3 +264,54 @@ Research can be queued through ARQ and Redis when a worker is available. Local a
 - Platform availability and scheduling behavior depend on the connected Buffer account and Buffer API support.
 - Reddit search is not implemented or enabled while access restrictions remain unresolved.
 - The short product video will be linked after it is recorded.
+
+## Product workflow in detail
+
+### Workspaces, brands, and context
+
+An account starts with a workspace. Workspace membership scopes the user’s brands, research runs, ideas, connected Buffer channels, and repurpose sessions. A brand profile captures the business and product, audience needs and questions, content pillars, voice, goals, topics to pursue or avoid, preferred platforms, and research time window. This context guides query planning and relevance checks throughout the pipeline.
+
+### Research pipeline and evidence
+
+A research run plans a small set of queries from the brand’s topics, industry, audience, and pillars. It can collect results from configured web search providers, Hacker News, RSS feeds, and YouTube when enabled. Results are normalized, deduplicated, checked against the brand’s time window, and scored for relevance. The staged pipeline stores progress and intermediate records in PostgreSQL so the UI can show status and the system can recover work after a restart. Providers are optional: an unavailable provider is recorded as a limitation, and the product can return fewer results or no qualified opportunity rather than fabricate evidence.
+
+Opportunities summarize angles that passed the research checks. Ideas retain their source references, so a reviewer can inspect where a claim came from before using it. Generated wording still needs editorial judgment: sources provide evidence and context, not a guarantee that every drafted interpretation is correct or suitable for a brand.
+
+### Human review and approval gates
+
+Human review is part of the publishing workflow. A user can inspect sources, edit an idea, send it back for review, approve it, or archive it. The decision is stored with the user and timestamp/note where supported. Approval marks an idea as eligible for the Buffer action; it does not publish or queue the post by itself.
+
+Repurposing has a separate approval gate for each generated platform variant. Users can edit versions, approve one at a time or approve all, then explicitly choose to save as a Buffer draft or queue the approved version. The API rejects Buffer submission for unapproved variants. Users must also confirm queueing, and can select the destination channel and scheduling details. The product therefore keeps research, drafting, approval, and Buffer submission as distinct steps. Buffer handles any later publishing according to the connected account’s settings.
+
+### Redis and worker behavior
+
+Redis is used as the ARQ queue for longer background research, with a separate worker process running `arq app.worker.WorkerSettings`. PostgreSQL remains the durable store for runs, stages, sources, opportunities, and job records; Redis is transport for queued work rather than the source of truth.
+
+If `RESEARCH_INLINE=true`, new runs execute as FastAPI background tasks in the API process and do not require Redis. Otherwise, the API checks Redis for a live ARQ worker before enqueuing. If Redis cannot be reached, enqueueing fails, or no active worker is detected, the run falls back to inline execution and the event is logged. Inline execution keeps research available during a Redis outage, but uses API instance resources and is less suited to long or concurrent workloads. For production workloads, restore Redis and the worker to regain queue isolation and throughput.
+
+When the API starts, it also checks PostgreSQL for queued, running, interrupted, and connection-related failed research runs. Eligible runs are reset to queued and resumed inline in background threads, which covers work interrupted by a restart or a transient database connection failure. Ordinary failed runs are not blindly retried. Check API logs for `research_enqueue_failed`, `no_active_arq_worker_falling_back_inline`, and recovery messages when diagnosing queue availability. The health endpoint reports API process health; it does not certify that Redis or an ARQ worker is reachable.
+
+### Repurposing and Buffer
+
+The repurpose workflow accepts an approved Content Radar idea, a post fetched from Buffer, or manually pasted text. It analyzes the source separately from generating new platform-specific drafts. Destination platforms come from the workspace’s connected Buffer channels. Users can edit generated text, see platform length constraints, and approve variants individually. Submission status and Buffer response identifiers are stored, and already-submitted variants are treated idempotently to avoid creating duplicate Buffer posts on a repeat request.
+
+Buffer credentials are kept server-side and encrypted at rest when `TOKEN_ENCRYPTION_KEY` is configured. The integration supports connecting/syncing channels, loading Buffer posts for repurposing, saving approved versions as drafts, and adding approved versions to the queue. Provider and credential errors are surfaced as actionable failures; a Buffer connection is required for these actions, but not for brand setup or research.
+
+### Data, security, and operational boundaries
+
+PostgreSQL stores account/workspace data and the product’s durable workflow state. API routes scope records to the authenticated user’s workspace. The frontend calls the backend with an access token; secrets for the database, search providers, inference providers, and Buffer belong in environment configuration and must not be committed. Use separate credentials for development and deployment, and rotate credentials if they are exposed.
+
+The API health route is `/api/v1/health`. Deployment uses the root Dockerfile for the backend and a separate Next.js frontend deployment. Alembic migrations are run by the container startup flow; for local work, run `alembic upgrade head` from `backend` after configuring `DATABASE_URL`. For background processing, deploy an ARQ worker against the same backend image and Redis instance. Keep API and worker environment settings aligned so they use the same database, Redis, and provider configuration.
+
+### Configuration guide
+
+- `DATABASE_URL`: PostgreSQL connection string used by SQLAlchemy and Alembic.
+- `SECRET_KEY`: signs authentication tokens; use a long random value unique to each environment.
+- `TOKEN_ENCRYPTION_KEY`: Fernet key used to encrypt stored integration tokens.
+- `REDIS_URL`: ARQ queue connection. Redis is optional when using inline research.
+- `RESEARCH_INLINE`: runs new research in the API background task path when true.
+- `CORS_ORIGINS` and `PUBLIC_APP_URL`: deployed frontend origins and links used by the backend.
+- `HF_TOKEN` and optional search-provider keys: enable richer analysis and source collection; configure only the integrations you intend to use.
+- `BUFFER_CLIENT_ID`, `BUFFER_CLIENT_SECRET`, and `BUFFER_REDIRECT_URI`: enable OAuth connection; users can alternatively provide a personal Buffer API key in the app.
+
+Configuration names in `.env.example` are the canonical starting point. Provider availability, quotas, result coverage, Buffer account permissions, and supported scheduling modes can vary by account and provider, so verify those settings in the target deployment.

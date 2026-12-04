@@ -767,6 +767,7 @@ export default function RepurposePage() {
               {voice?.confidence_level || "insufficient"} · {voice?.sample_count || 0} samples
             </span>
           </div>
+          <p className="muted">This profile learns your usual tone and writing patterns from sample posts, then uses them to guide the platform drafts created during repurposing. Add a few representative samples to make the drafts sound more like you.</p>
           <p className="muted">{voice?.profile_description}</p>
           {voice?.tone_characteristics ? (
             <p className="muted">

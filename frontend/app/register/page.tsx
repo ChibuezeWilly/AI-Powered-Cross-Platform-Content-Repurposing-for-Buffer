@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import Image from "next/image";
 import { FormEvent, useState } from "react";
 import { api, saveSession, Workspace } from "@/lib/api";
 
@@ -37,7 +38,7 @@ export default function RegisterPage() {
           <div className="absolute -right-12 -top-12 h-48 w-48 rounded-full border border-white/10" />
           <div className="relative">
             <div className="flex items-center gap-3">
-              <span className="grid h-10 w-10 place-items-center rounded-xl bg-teal-400 text-lg font-bold text-teal-950">C</span>
+              <Image src="/buffer-logo.png" alt="Buffer" width={40} height={40} className="h-10 w-10 object-contain" priority />
               <span className="text-sm font-semibold tracking-wide text-teal-50">Content Radar</span>
             </div>
             <div className="mt-12 max-w-sm md:mt-24">
