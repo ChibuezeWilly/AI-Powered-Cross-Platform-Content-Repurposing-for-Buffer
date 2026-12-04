@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Literal
 import unicodedata
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 Goal = Literal["awareness", "engagement", "education", "lead_generation", "authority", "sales"]
 Platform = Literal[
@@ -227,6 +227,29 @@ class BrandWrite(BaseModel):
     @classmethod
     def posts_ok(cls, value: list[str]) -> list[str]:
         return [item.strip() for item in value if item.strip()][:8]
+
+
+class BrandProfileImport(BaseModel):
+    profile_text: str = Field(default="", max_length=30000)
+    website_url: str = Field(default="", max_length=2048)
+
+    @field_validator("profile_text", "website_url", mode="before")
+    @classmethod
+    def clean_import_text(cls, value: str) -> str:
+        return clean_brand_text(value)
+
+    @field_validator("website_url")
+    @classmethod
+    def validate_import_url(cls, value: str) -> str:
+        if value and not value.startswith(("https://", "http://")):
+            raise ValueError("Website URL must start with http:// or https://")
+        return value
+
+    @model_validator(mode="after")
+    def require_import_source(self):
+        if not self.profile_text and not self.website_url:
+            raise ValueError("Paste a profile or provide a website URL")
+        return self
 
 
 class ResearchStart(BaseModel):

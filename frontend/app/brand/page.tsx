@@ -52,6 +52,7 @@ type Brand = {
   cadence: { platform: string; weekday: number; hour: number; minute: number }[];
 };
 type View = "form" | "preview";
+type ImportSource = "manual" | "text" | "website";
 type DraftState = { brandId: string | null; form: BrandForm; view: View };
 
 const platformOptions = ["linkedin", "x", "instagram", "facebook", "threads", "tiktok", "youtube", "bluesky", "mastodon", "pinterest"];
@@ -82,6 +83,18 @@ function splitCommaList(value: string) {
 
 function splitLines(value: string) {
   return value.split(/\r?\n/).map(clean).filter(Boolean);
+}
+
+function listValue(value: unknown, fallback: string[]) {
+  return Array.isArray(value) ? value.map((item) => String(item).trim()).filter(Boolean) : fallback;
+}
+
+function listText(value: unknown, fallback: string) {
+  return Array.isArray(value) ? value.map((item) => String(item).trim()).filter(Boolean).join(", ") : fallback;
+}
+
+function listLines(value: unknown, fallback: string) {
+  return Array.isArray(value) ? value.map((item) => String(item).trim()).filter(Boolean).join("\n") : fallback;
 }
 
 function formFromBrand(brand: Brand): BrandForm {
@@ -137,6 +150,10 @@ export default function BrandPage() {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [importSource, setImportSource] = useState<ImportSource>("manual");
+  const [profileText, setProfileText] = useState("");
+  const [profileUrl, setProfileUrl] = useState("");
+  const [importing, setImporting] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -192,6 +209,52 @@ export default function BrandPage() {
   function toggleChoice(key: "platforms" | "tones", choice: string) {
     const current = form[key];
     update(key, current.includes(choice) ? current.filter((item) => item !== choice) : [...current, choice]);
+  }
+
+  async function importProfile() {
+    setImporting(true);
+    setError("");
+    setMessage("");
+    try {
+      const result = await api<{ profile: Record<string, unknown> }>("/api/v1/brands/import-profile", {
+        method: "POST",
+        body: JSON.stringify(importSource === "website" ? { website_url: profileUrl } : { profile_text: profileText }),
+      });
+      const extracted = result.profile;
+      setForm((current) => ({
+        ...current,
+        name: String(extracted.name || current.name),
+        website: String(extracted.website || current.website),
+        industry: String(extracted.industry || current.industry),
+        business_description: String(extracted.business_description || current.business_description),
+        product_description: String(extracted.product_description || current.product_description),
+        target_audience: listText(extracted.target_audience, current.target_audience),
+        problems: String(extracted.problems || current.problems),
+        questions: String(extracted.questions || current.questions),
+        topics: listText(extracted.topics, current.topics),
+        pillars: Array.isArray(extracted.pillars) && extracted.pillars.length
+          ? (extracted.pillars as Pillar[]).map((pillar) => ({ name: String(pillar.name || ""), description: String(pillar.description || "") }))
+          : current.pillars,
+        goal: String(extracted.goal || current.goal),
+        platforms: listValue(extracted.platforms, current.platforms),
+        tones: listValue(extracted.tones, current.tones),
+        words_to_use: listText(extracted.words_to_use, current.words_to_use),
+        words_to_avoid: listText(extracted.words_to_avoid, current.words_to_avoid),
+        time_window_hours: Number(extracted.time_window_hours || current.time_window_hours),
+        rss_feeds: listLines(extracted.rss_feeds, current.rss_feeds),
+        enable_hacker_news: typeof extracted.enable_hacker_news === "boolean" ? extracted.enable_hacker_news : current.enable_hacker_news,
+        timezone: String(extracted.timezone || current.timezone),
+        weekday: Number(extracted.weekday ?? current.weekday),
+        hour: Number(extracted.hour ?? current.hour),
+      }));
+      setDirty(true);
+      setView("form");
+      setMessage("Profile details added to the form. Review and edit them before saving.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not read the profile.");
+    } finally {
+      setImporting(false);
+    }
   }
 
   function review(event: FormEvent) {
@@ -309,6 +372,35 @@ export default function BrandPage() {
       ) : (
         <form className="card brand-form" onSubmit={review}>
           <p className="muted">This profile guides research and drafts. Your edits are saved as a local draft until you review and save the brand.</p>
+
+          <section className="brand-section">
+            <div className="brand-section-heading">
+              <div>
+                <label className="section-label">How would you like to set up the profile?</label>
+                <FieldHint id="profile-entry-hint">Fill the fields in yourself, paste a complete brand brief, or let AI read a website and suggest profile details.</FieldHint>
+              </div>
+            </div>
+            <div className="choice-grid" role="group" aria-describedby="profile-entry-hint">
+              <button className="ghost" type="button" aria-pressed={importSource === "manual"} onClick={() => setImportSource("manual")}>Fill in manually</button>
+              <button className="ghost" type="button" aria-pressed={importSource === "text"} onClick={() => setImportSource("text")}>Paste a brand profile</button>
+              <button className="ghost" type="button" aria-pressed={importSource === "website"} onClick={() => setImportSource("website")}>Read a website with AI</button>
+            </div>
+            {importSource === "text" ? (
+              <>
+                <label htmlFor="profile-import">Paste your brand profile (optional)</label>
+                <FieldHint id="profile-import-hint">Paste a structured brief like the First Signal example. AI will map it into the fields below; you can still edit everything.</FieldHint>
+                <textarea id="profile-import" aria-describedby="profile-import-hint" value={profileText} onChange={(event) => setProfileText(event.target.value)} placeholder="Paste your brand name, business description, audiences, content pillars, voice, and research preferences..." rows={8} />
+                <button className="primary" type="button" onClick={importProfile} disabled={importing || !profileText.trim()}>{importing ? "Reading profile..." : "Use AI to fill the form"}</button>
+              </>
+            ) : importSource === "website" ? (
+              <>
+                <label htmlFor="profile-url">Website URL</label>
+                <FieldHint id="profile-url-hint">AI will read the public page and suggest profile details. Review every suggestion before saving.</FieldHint>
+                <input id="profile-url" aria-describedby="profile-url-hint" type="url" value={profileUrl} onChange={(event) => setProfileUrl(event.target.value)} placeholder="https://example.com" />
+                <button className="primary" type="button" onClick={importProfile} disabled={importing || !profileUrl.trim()}>{importing ? "Reading website..." : "Read website with AI"}</button>
+              </>
+            ) : null}
+          </section>
 
           <label htmlFor="name">Brand name</label>
           <FieldHint id="name-hint">Enter the name as you want it displayed.</FieldHint>

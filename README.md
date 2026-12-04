@@ -74,7 +74,7 @@ After choosing a source and destination platforms, users can analyze the content
 
 ## **4. Key capabilities**
 
-- **Brand profiles:** define the audience, product, content pillars, voice, preferred platforms, and research window.
+- **Brand profiles:** define the audience, product, content pillars, voice, preferred platforms, and research window. Create one manually, paste a structured brand brief for AI-assisted field mapping, or provide a public website for AI to review and suggest profile details. Imported values remain editable and require user review before saving.
 - **Evidence-based research:** search configured web sources, inspect retrieved sources, and track research progress and provider limitations.
 - **Readable ideas and drafts:** review numbered writing angles, ready-to-post copy, and source links before approving or deleting an idea.
 - **Platform-specific repurposing:** analyze an approved draft, Buffer post, or pasted text, then create and edit versions for connected platforms.
