@@ -78,7 +78,12 @@
   .brand-entry-tabs button { @apply min-h-0 w-auto px-3 py-1.5 text-sm; }
   .brand-entry-tabs button[aria-pressed="true"] { @apply bg-accent text-white; }
   .setup-preview { @apply mt-4 rounded-xl border border-line bg-white p-4; }
-  .setup-preview h3 { @apply mb-2 text-sm font-semibold; }
+  .setup-preview-heading { @apply mb-2 flex items-center justify-between gap-3; }
+  .setup-preview h3 { @apply m-0 text-sm font-semibold; }
+  .setup-preview-toggle { @apply shrink-0 px-3 py-1 text-xs; }
+  .profile-build-button { @apply min-h-14 px-8 text-base; }
+  .setup-preview-content { max-height:200px; overflow-y: auto; }
+  .setup-preview-content.is-expanded { max-height: none; overflow: visible; }
   .setup-preview p { @apply m-0 whitespace-pre-wrap break-words text-sm leading-6 text-muted; }
   .setup-preview dl { @apply m-0 grid grid-cols-[minmax(7rem,auto)_1fr] gap-x-3 gap-y-1 text-sm; }
   .setup-preview dt { @apply font-semibold text-muted; }
@@ -94,7 +99,7 @@
   .delete-confirm { @apply mt-6 rounded-xl border border-warn bg-white p-4; }
   .text-button { @apply border-0 bg-transparent p-0 text-sm text-danger underline; }
   .error { @apply text-danger; }
-  .brand-error-overlay { @apply fixed inset-x-0 top-0 grid justify-items-center p-5 pt-8; z-index: 60; background: rgb(28 25 21 / 42%); }
+  .brand-error-overlay { @apply fixed inset-0 grid items-start justify-items-center overflow-y-auto p-5 pt-8; z-index: 60; background: rgb(28 25 21 / 42%); }
   .brand-error-popup { @apply relative w-full max-w-lg rounded-2xl border border-line bg-card p-7 pr-16 shadow-xl; }
   .brand-error-popup h2 { @apply mb-2 text-danger; }
   .brand-error-popup p { @apply m-0 whitespace-pre-wrap break-words leading-6; }
@@ -102,7 +107,7 @@
   .ok { @apply text-ok; }
   .pill { @apply mr-1.5 inline-block rounded-full border border-line px-2 py-0.5 text-sm; }
   .stack > * + * { @apply mt-3; }
-  .auth { @apply mx-auto mt-[10vh] max-w-md rounded-2xl border border-line bg-card p-7 shadow-sm; }
+  .auth { @apply mx-auto mt-[10vh] max-w-lg rounded-2xl border border-line bg-card p-7 shadow-sm; }
 }
 
 @keyframes buffer-logo-pulse {

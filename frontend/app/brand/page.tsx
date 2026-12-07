@@ -53,7 +53,17 @@ type Brand = {
 };
 type View = "form" | "preview";
 type ImportSource = "manual" | "text" | "website";
-type DraftState = { brandId: string | null; form: BrandForm; view: View };
+type DraftState = {
+  brandId: string | null;
+  form: BrandForm;
+  view: View;
+  importSource: ImportSource;
+  profileText: string;
+  profileUrl: string;
+  websiteAudience: string;
+  websiteOffer: string;
+  websiteResearchFocus: string;
+};
 
 const platformOptions = ["linkedin", "x", "instagram", "facebook", "threads", "tiktok", "youtube", "bluesky", "mastodon", "pinterest"];
 const toneOptions = ["professional", "conversational", "educational", "entertaining", "technical", "authoritative", "friendly", "bold"];
@@ -133,6 +143,12 @@ function parseDraft(raw: string): DraftState | null {
       brandId: typeof value.brandId === "string" ? value.brandId : null,
       form: { ...emptyForm(), ...value.form },
       view: value.view === "preview" ? "preview" : "form",
+      importSource: value.importSource === "text" || value.importSource === "website" ? value.importSource : "manual",
+      profileText: typeof value.profileText === "string" ? value.profileText : "",
+      profileUrl: typeof value.profileUrl === "string" ? value.profileUrl : "",
+      websiteAudience: typeof value.websiteAudience === "string" ? value.websiteAudience : "",
+      websiteOffer: typeof value.websiteOffer === "string" ? value.websiteOffer : "",
+      websiteResearchFocus: typeof value.websiteResearchFocus === "string" ? value.websiteResearchFocus : "",
     };
   } catch {
     return null;
@@ -152,6 +168,7 @@ export default function BrandPage() {
   const [error, setError] = useState("");
   const [importSource, setImportSource] = useState<ImportSource>("manual");
   const [profileText, setProfileText] = useState("");
+  const [expandPastePreview, setExpandPastePreview] = useState(false);
   const [profileUrl, setProfileUrl] = useState("");
   const [websiteAudience, setWebsiteAudience] = useState("");
   const [websiteOffer, setWebsiteOffer] = useState("");
@@ -183,6 +200,12 @@ export default function BrandPage() {
       if (savedDraft && !savedDraft.brandId) {
         setForm(savedDraft.form);
         setView(savedDraft.view);
+        setImportSource(savedDraft.importSource);
+        setProfileText(savedDraft.profileText);
+        setProfileUrl(savedDraft.profileUrl);
+        setWebsiteAudience(savedDraft.websiteAudience);
+        setWebsiteOffer(savedDraft.websiteOffer);
+        setWebsiteResearchFocus(savedDraft.websiteResearchFocus);
         setDirty(true);
       } else {
         // Saved profiles remain available to research, but never repopulate this create form.
@@ -197,11 +220,18 @@ export default function BrandPage() {
   useEffect(() => {
     if (!ready || !dirty) return;
     try {
-      localStorage.setItem(draftKey(), JSON.stringify({ brandId, form, view } satisfies DraftState));
+      localStorage.setItem(draftKey(), JSON.stringify({
+        brandId, form, view, importSource, profileText, profileUrl, websiteAudience, websiteOffer, websiteResearchFocus,
+      } satisfies DraftState));
     } catch {
       setError("This browser could not store the profile draft. Save the brand before leaving this page.");
     }
-  }, [brandId, dirty, form, ready, view]);
+  }, [brandId, dirty, form, importSource, profileText, profileUrl, ready, view, websiteAudience, websiteOffer, websiteResearchFocus]);
+
+  function selectImportSource(source: ImportSource) {
+    setImportSource(source);
+    setDirty(true);
+  }
 
   function update<K extends keyof BrandForm>(key: K, value: BrandForm[K]) {
     setForm((current) => ({ ...current, [key]: value }));
@@ -310,13 +340,18 @@ export default function BrandPage() {
       setConfirmDelete(false);
       setMessage("Brand saved.");
       localStorage.removeItem(draftKey());
-      window.setTimeout(() => {
-        localStorage.removeItem(draftKey());
+      if (!brandId) {
         setBrandId(null);
         setForm(emptyForm());
+        setImportSource("manual");
+        setProfileText("");
+        setProfileUrl("");
+        setWebsiteAudience("");
+        setWebsiteOffer("");
+        setWebsiteResearchFocus("");
         setDirty(false);
         setView("form");
-      }, 3000);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save the brand.");
     } finally {
@@ -384,18 +419,25 @@ export default function BrandPage() {
               </div>
             </div>
             <div className="brand-entry-tabs" role="group" aria-describedby="profile-entry-hint">
-              <button className="ghost" type="button" aria-pressed={importSource === "manual"} onClick={() => setImportSource("manual")}>Fill in manually</button>
-              <button className="ghost" type="button" aria-pressed={importSource === "text"} onClick={() => setImportSource("text")}>Paste a brand profile</button>
-              <button className="ghost" type="button" aria-pressed={importSource === "website"} onClick={() => setImportSource("website")}>Read a website with AI</button>
+              <button className="ghost" type="button" aria-pressed={importSource === "manual"} onClick={() => selectImportSource("manual")}>Fill in manually</button>
+              <button className="ghost" type="button" aria-pressed={importSource === "text"} onClick={() => selectImportSource("text")}>Paste a brand profile</button>
+              <button className="ghost" type="button" aria-pressed={importSource === "website"} onClick={() => selectImportSource("website")}>Read a website with AI</button>
             </div>
             {importSource === "text" ? (
               <>
                 <label htmlFor="profile-import">Paste your brand profile (optional)</label>
                 <FieldHint id="profile-import-hint">Paste a structured brief like the First Signal example. AI will map it into the fields below; you can still edit everything.</FieldHint>
-                <textarea id="profile-import" aria-describedby="profile-import-hint" value={profileText} onChange={(event) => setProfileText(event.target.value)} placeholder="Paste your brand name, business description, audiences, content pillars, voice, and research preferences..." rows={8} />
+                <textarea id="profile-import" aria-describedby="profile-import-hint" value={profileText} onChange={(event) => { setProfileText(event.target.value); setDirty(true); }} placeholder="Paste your brand name, business description, audiences, content pillars, voice, and research preferences..." rows={8} />
                 <div className="setup-preview" aria-live="polite">
-                  <h3>Paste preview</h3>
-                  <p>{profileText.trim() || "Your pasted brand profile will appear here."}</p>
+                  <div className="setup-preview-heading">
+                    <h3>Paste preview</h3>
+                    <button className="ghost setup-preview-toggle" type="button" aria-expanded={expandPastePreview} onClick={() => setExpandPastePreview((expanded) => !expanded)}>
+                      {expandPastePreview ? "Show less" : "Expand preview"}
+                    </button>
+                  </div>
+                  <div className={`setup-preview-content${expandPastePreview ? " is-expanded" : ""}`}>
+                    <p>{profileText.trim() || "Your pasted brand profile will appear here."}</p>
+                  </div>
                 </div>
                 <div className="actions setup-actions">
                   <button className="primary" type="button" onClick={importProfile} disabled={importing || !profileText.trim()}>{importing ? "Building preview..." : "Preview brand"}</button>
@@ -405,13 +447,13 @@ export default function BrandPage() {
               <>
                 <label htmlFor="profile-url">Website URL</label>
                 <FieldHint id="profile-url-hint">AI will read the public page and suggest profile details. Review every suggestion before saving.</FieldHint>
-                <input id="profile-url" aria-describedby="profile-url-hint" type="url" value={profileUrl} onChange={(event) => setProfileUrl(event.target.value)} placeholder="https://example.com" />
+                <input id="profile-url" aria-describedby="profile-url-hint" type="url" value={profileUrl} onChange={(event) => { setProfileUrl(event.target.value); setDirty(true); }} placeholder="https://example.com" />
                 <label htmlFor="website-audience">Target audience (optional)</label>
-                <input id="website-audience" value={websiteAudience} onChange={(event) => setWebsiteAudience(event.target.value)} placeholder="e.g. independent financial advisers" />
+                <input id="website-audience" value={websiteAudience} onChange={(event) => { setWebsiteAudience(event.target.value); setDirty(true); }} placeholder="e.g. independent financial advisers" />
                 <label htmlFor="website-offer">Product or service (optional)</label>
-                <input id="website-offer" value={websiteOffer} onChange={(event) => setWebsiteOffer(event.target.value)} placeholder="What you offer" />
+                <input id="website-offer" value={websiteOffer} onChange={(event) => { setWebsiteOffer(event.target.value); setDirty(true); }} placeholder="What you offer" />
                 <label htmlFor="website-research">Research focus (optional)</label>
-                <textarea id="website-research" value={websiteResearchFocus} onChange={(event) => setWebsiteResearchFocus(event.target.value)} placeholder="Topics, market changes, or questions to research" rows={3} />
+                <textarea id="website-research" value={websiteResearchFocus} onChange={(event) => { setWebsiteResearchFocus(event.target.value); setDirty(true); }} placeholder="Topics, market changes, or questions to research" rows={3} />
                 <div className="setup-preview" aria-live="polite">
                   <h3>Website research preview</h3>
                   <dl>

@@ -33,7 +33,11 @@ def import_profile(payload: BrandProfileImport, _membership: Membership = Depend
         "brand profile import",
     )
     if not result.data:
-        raise HTTPException(status_code=503, detail="Could not extract a brand profile. Configure the AI provider or fill in the form manually.")
+        if result.note:
+            detail = f"AI profile import failed: {result.note} You can retry or fill in the form manually."
+        else:
+            detail = "AI returned no usable profile. Check the backend model and provider settings, then retry or fill in the form manually."
+        raise HTTPException(status_code=503, detail=detail)
     extracted = result.data
     extracted["website"] = website_url or str(extracted.get("website") or "")
     if extracted["website"] and not extracted["website"].startswith(("https://", "http://")):

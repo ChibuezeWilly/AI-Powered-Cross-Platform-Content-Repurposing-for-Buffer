@@ -16,10 +16,8 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = 1440
 
     hf_token: str = ""
-    hf_provider: str = "hf-inference"
-    hf_chat_provider: str = ""
-    hf_chat_model: str = "meta-llama/Llama-3.1-8B-Instruct"
-    hf_use_transformers: bool = False
+    groq_api_key: str = ""
+    groq_chat_model: str = "openai/gpt-oss-120b"
 
     tavily_api_key: str = ""
     exa_api_key: str = Field(default="", validation_alias=AliasChoices("EXA_API_KEY", "EXA_SEARCH_API_KEY"))

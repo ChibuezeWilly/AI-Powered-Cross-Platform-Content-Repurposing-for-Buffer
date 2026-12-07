@@ -94,7 +94,7 @@ flowchart LR
 
 ## **6. Architecture**
 
-The Next.js frontend calls the FastAPI backend. The backend stores workspaces, profiles, research, ideas, and repurpose sessions in PostgreSQL. Search providers and Hugging Face inference are optional integrations; provider failures are reported so users can see when a run had limited data. Redis and an ARQ worker can handle research jobs in the background. Buffer is used to read connected channels and save or queue approved content.
+The Next.js frontend calls the FastAPI backend. The backend stores workspaces, profiles, research, ideas, and repurpose sessions in PostgreSQL. Brand profile extraction and other language model tasks run through Groq; search providers are optional integrations. Redis and an ARQ worker can handle research jobs in the background. Buffer is used to read connected channels and save or queue approved content.
 
 ```mermaid
 flowchart TB
@@ -105,7 +105,7 @@ flowchart TB
     Redis[(Redis)]
     Worker[ARQ research worker<br/>optional Render worker]
     Search[Web search providers<br/>Google, Tavily, Exa, DDG, Firecrawl]
-    HF[Hugging Face Inference]
+    Groq[Groq chat API]
     Buffer[Buffer API]
 
     Browser --> Web
@@ -115,9 +115,9 @@ flowchart TB
     Redis --> Worker
     Worker --> DB
     Worker --> Search
-    Worker --> HF
+    Worker --> Groq
     API --> Search
-    API --> HF
+    API --> Groq
     API --> Buffer
 ```
 
@@ -126,7 +126,7 @@ flowchart TB
 - **Frontend:** Next.js 15, React 19, TypeScript, Tailwind CSS 4.
 - **Backend:** Python, FastAPI, Pydantic, SQLAlchemy, Alembic.
 - **Storage and jobs:** PostgreSQL, Redis, ARQ.
-- **AI and research:** Hugging Face Inference, LangChain integrations, and optional search-provider APIs.
+- **AI and research:** Groq, LangChain integrations, and optional search-provider APIs.
 - **Publishing workflow:** Buffer API.
 - **Deployment:** Vercel for the frontend; Docker on Render for the backend.
 
@@ -137,7 +137,7 @@ flowchart TB
 - Python 3.11 or newer.
 - Node.js 20 or newer and npm.
 - PostgreSQL. Redis is optional for local development; inline research can be enabled instead.
-- API credentials for any search providers, Hugging Face inference, or Buffer integrations you want to use.
+- API credentials for Groq, search providers, or Buffer integrations you want to use.
 
 ### Configure the backend
 
@@ -154,7 +154,7 @@ CORS_ORIGINS=http://localhost:3000
 PUBLIC_APP_URL=http://localhost:3000
 ```
 
-Keep `.env` out of source control. Add provider keys in the same file as needed. The app can use extractive heuristics when Hugging Face credentials are not configured; research results may be more limited without search-provider credentials.
+Keep `.env` out of source control. Add provider keys in the same file as needed. Groq reads its API key from `HF_TOKEN` and uses `GROQ_CHAT_MODEL`; put your Groq key in `HF_TOKEN`. Extractive heuristics are used if the API fails or returns an invalid result. Research results may be more limited without search-provider credentials.
 
 Start local PostgreSQL and Redis with Docker Compose:
 
@@ -252,7 +252,7 @@ Research can be queued through ARQ and Redis when a worker is available. Local a
 ## Design decisions and trade-offs
 
 - **Evidence before volume:** opportunities must meet relevance and evidence checks. This can produce fewer ideas, but helps avoid unsupported claims.
-- **Provider flexibility:** search and inference integrations can be configured independently. This supports different budgets and environments, while requiring users to manage provider credentials and tolerate provider-specific failures.
+- **Provider flexibility:** search integrations can be configured independently from the local language model. This supports different environments while requiring users to manage search-provider credentials and tolerate provider-specific failures.
 - **Approval before Buffer actions:** generation and approval do not publish content. Users explicitly save or queue posts through Buffer, adding a review step and reducing accidental publishing.
 - **Buffer-connected platforms:** destination options follow the user's connected Buffer channels instead of a fixed global list. This keeps choices actionable but requires Buffer setup before platform repurposing.
 - **Reddit remains paused:** Reddit was part of the source plan, but access restrictions made it unsuitable to ship as an active integration. Current research does not query Reddit.
@@ -299,7 +299,7 @@ Buffer credentials are kept server-side and encrypted at rest when `TOKEN_ENCRYP
 
 ### Data, security, and operational boundaries
 
-PostgreSQL stores account/workspace data and the product’s durable workflow state. API routes scope records to the authenticated user’s workspace. The frontend calls the backend with an access token; secrets for the database, search providers, inference providers, and Buffer belong in environment configuration and must not be committed. Use separate credentials for development and deployment, and rotate credentials if they are exposed.
+PostgreSQL stores account/workspace data and the product’s durable workflow state. API routes scope records to the authenticated user’s workspace. The frontend calls the backend with an access token; secrets for the database, search providers, model downloads, and Buffer belong in environment configuration and must not be committed. Use separate credentials for development and deployment, and rotate credentials if they are exposed.
 
 The API health route is `/api/v1/health`. Deployment uses the root Dockerfile for the backend and a separate Next.js frontend deployment. Alembic migrations are run by the container startup flow; for local work, run `alembic upgrade head` from `backend` after configuring `DATABASE_URL`. For background processing, deploy an ARQ worker against the same backend image and Redis instance. Keep API and worker environment settings aligned so they use the same database, Redis, and provider configuration.
 
@@ -311,7 +311,7 @@ The API health route is `/api/v1/health`. Deployment uses the root Dockerfile fo
 - `REDIS_URL`: ARQ queue connection. Redis is optional when using inline research.
 - `RESEARCH_INLINE`: runs new research in the API background task path when true.
 - `CORS_ORIGINS` and `PUBLIC_APP_URL`: deployed frontend origins and links used by the backend.
-- `HF_TOKEN` and optional search-provider keys: enable richer analysis and source collection; configure only the integrations you intend to use.
+- `HF_TOKEN` (used as the Groq API key) and optional search-provider keys: enable Groq model analysis and source collection; configure only the integrations you intend to use.
 - `BUFFER_CLIENT_ID`, `BUFFER_CLIENT_SECRET`, and `BUFFER_REDIRECT_URI`: enable OAuth connection; users can alternatively provide a personal Buffer API key in the app.
 
 Configuration names in `.env.example` are the canonical starting point. Provider availability, quotas, result coverage, Buffer account permissions, and supported scheduling modes can vary by account and provider, so verify those settings in the target deployment.
