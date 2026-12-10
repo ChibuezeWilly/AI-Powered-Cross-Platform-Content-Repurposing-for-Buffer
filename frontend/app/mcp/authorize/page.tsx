@@ -81,6 +81,12 @@ export default function McpAuthorizePage() {
           scopes: approve ? selectedScopes : undefined,
         }),
       });
+      if (approve && details) {
+        sessionStorage.setItem(
+          "contentradar_pending_mcp_connection",
+          JSON.stringify({ client_id: details.client_id, client_name: details.client_name, approved_at: Date.now() })
+        );
+      }
       window.location.href = res.redirect_to;
     } catch (err) {
       setError(err instanceof Error ? err.message : "Authorization decision failed.");

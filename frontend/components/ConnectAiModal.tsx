@@ -288,16 +288,6 @@ export default function ConnectAiModal({
               </div>
             ) : null}
 
-            {provider !== "instant" ? (
-              <section className="card stack" style={{ background: "white" }}>
-                <strong>Use your configured public API URL</strong>
-                <p className="muted" style={{ margin: 0 }}>
-                  Add this MCP address to your AI client. It is generated from the backend&apos;s PUBLIC_API_URL setting:
-                </p>
-                <code style={{ overflowWrap: "anywhere" }}>{mcpEndpoint}</code>
-              </section>
-            ) : null}
-
             {provider === "claude" ? (
               <div className="card stack" style={{ background: "white" }}>
                 <div className="row" style={{ justifyContent: "space-between" }}>

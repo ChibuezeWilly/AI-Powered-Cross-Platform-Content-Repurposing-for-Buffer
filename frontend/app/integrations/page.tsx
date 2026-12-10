@@ -33,7 +33,7 @@ type ToolExecution = {
   duration_ms: number;
   created_at: string | null;
 };
-type McpConnection = { id: string; client_name: string; status: string; created_at: string | null; last_used_at: string | null };
+type McpConnection = { id: string; client_id: string; client_name: string; status: string; created_at: string | null; last_used_at: string | null };
 
 export default function IntegrationsPage() {
   const [integrations, setIntegrations] = useState<IntegrationItem[]>([]);
@@ -76,6 +76,35 @@ export default function IntegrationsPage() {
 
   useEffect(() => {
     void load();
+  }, []);
+
+  useEffect(() => {
+    const interval = window.setInterval(async () => {
+      const pending = sessionStorage.getItem("contentradar_pending_mcp_connection");
+      if (!pending) return;
+      try {
+        const { client_id, client_name, approved_at } = JSON.parse(pending) as {
+          client_id: string;
+          client_name: string;
+          approved_at: number;
+        };
+        const data = await api<{ connections: McpConnection[] }>("/api/v1/mcp/connections");
+        setConnections(data.connections);
+        const connected = data.connections.some((connection) =>
+          connection.client_id === client_id &&
+          connection.status === "active" &&
+          connection.created_at &&
+          Date.parse(connection.created_at) >= approved_at
+        );
+        if (connected) {
+          sessionStorage.removeItem("contentradar_pending_mcp_connection");
+          setMessage(`${client_name || "AI app"} connected successfully.`);
+        }
+      } catch {
+        // Keep checking while the authorization code is still being exchanged.
+      }
+    }, 3000);
+    return () => window.clearInterval(interval);
   }, []);
 
   async function connectBuffer(e: FormEvent) {
