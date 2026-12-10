@@ -137,8 +137,7 @@ class ContentRadarOAuthProvider(
                 db.add(existing)
             else:
                 existing.client_name = client_info.client_name or existing.client_name
-                if secret_hash:
-                    existing.client_secret_hash = secret_hash
+                existing.client_secret_hash = secret_hash
                 existing.redirect_uris = [str(u) for u in (client_info.redirect_uris or [])]
                 existing.grant_types = list(client_info.grant_types or ["authorization_code", "refresh_token"])
                 existing.response_types = list(client_info.response_types or ["code"])
