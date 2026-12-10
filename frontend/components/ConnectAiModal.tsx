@@ -15,7 +15,6 @@ export type McpStatus = {
 };
 
 type ProviderTab = "instant" | "claude" | "chatgpt";
-type ConnectionRoute = "hosted" | "tunnel";
 
 type AssistantResponse = {
   answer: string;
@@ -39,15 +38,12 @@ export default function ConnectAiModal({
   onClose: () => void;
 }) {
   const [provider, setProvider] = useState<ProviderTab>("instant");
-  const [connectionRoute, setConnectionRoute] = useState<ConnectionRoute>("hosted");
   const [status, setStatus] = useState<McpStatus | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [copiedTarget, setCopiedTarget] = useState<string>("");
   const [bufferMcpConfirmed, setBufferMcpConfirmed] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
-  const [customHttpsUrl, setCustomHttpsUrl] = useState("");
-  const [urlSavedMsg, setUrlSavedMsg] = useState("");
 
   // Instant AI (no-setup) state
   const [prompt, setPrompt] = useState("");
@@ -138,26 +134,6 @@ export default function ConnectAiModal({
     } catch (err) {
       setAiError(err instanceof Error ? err.message : "Could not save draft.");
     }
-  }
-
-  async function savePublicHttpsUrl(e: FormEvent) {
-    e.preventDefault();
-    setLoadError("");
-    setUrlSavedMsg("");
-    try {
-      const res = await api<{ mcp_endpoint: string; note: string }>("/api/v1/mcp/public-url", {
-        method: "POST",
-        body: JSON.stringify({ public_api_url: customHttpsUrl.trim() }),
-      });
-      setStatus((prev) => (prev ? { ...prev, mcp_endpoint: res.mcp_endpoint } : prev));
-      setUrlSavedMsg(res.note);
-    } catch (err) {
-      setLoadError(err instanceof Error ? err.message : "Could not save public HTTPS URL.");
-    }
-  }
-
-  async function copyTunnelCommand() {
-    await copyText("cloudflared tunnel --url http://localhost:8000", "tunnel-command");
   }
 
   return (
@@ -314,25 +290,11 @@ export default function ConnectAiModal({
 
             {provider !== "instant" ? (
               <section className="card stack" style={{ background: "white" }}>
-                <strong>Choose how to connect</strong>
-                <div className="brand-entry-tabs" style={{ margin: 0 }}>
-                  <button type="button" className="ghost" aria-pressed={connectionRoute === "hosted"} onClick={() => setConnectionRoute("hosted")}>Hosted MCP website</button>
-                  <button type="button" className="ghost" aria-pressed={connectionRoute === "tunnel"} onClick={() => setConnectionRoute("tunnel")}>Cloudflare Tunnel</button>
-                </div>
-                {connectionRoute === "hosted" ? (
-                  <p className="muted" style={{ margin: 0 }}>Use the hosted Content Radar MCP address: <code>{mcpEndpoint}</code></p>
-                ) : (
-                  <div className="stack">
-                    <p className="muted" style={{ margin: 0 }}>Run this command on your computer to create a temporary HTTPS tunnel for your local Content Radar server. Each run creates a new tunnel address.</p>
-                    <div className="key-input-row"><input readOnly value="cloudflared tunnel --url http://localhost:8000" aria-label="Cloudflare Tunnel command" /><button type="button" className="ghost" onClick={copyTunnelCommand}>{copiedTarget === "tunnel-command" ? "Copied" : "Copy command"}</button></div>
-                    <p className="field-hint" style={{ margin: 0 }}>Paste the generated https:// address here to use it for this connector.</p>
-                    <form onSubmit={savePublicHttpsUrl} className="key-input-row">
-                      <input type="url" value={customHttpsUrl} onChange={(e) => setCustomHttpsUrl(e.target.value)} placeholder="https://your-tunnel.trycloudflare.com" aria-label="Generated tunnel URL" />
-                      <button type="submit" className="ghost" disabled={!customHttpsUrl.trim()}>Use tunnel URL</button>
-                    </form>
-                    {urlSavedMsg ? <p className="ok" style={{ margin: 0, fontSize: "0.85rem" }}>{urlSavedMsg}</p> : null}
-                  </div>
-                )}
+                <strong>Use your configured public API URL</strong>
+                <p className="muted" style={{ margin: 0 }}>
+                  Add this MCP address to your AI client. It is generated from the backend&apos;s PUBLIC_API_URL setting:
+                </p>
+                <code style={{ overflowWrap: "anywhere" }}>{mcpEndpoint}</code>
               </section>
             ) : null}
 

@@ -50,47 +50,6 @@ def _append_query(url: str, params: dict[str, str]) -> str:
     return urlunparse(parsed._replace(query=urlencode(existing)))
 
 
-class PublicApiUrlIn(BaseModel):
-    public_api_url: str
-
-
-@router.post("/public-url")
-def set_public_api_url(
-    payload: PublicApiUrlIn,
-    _membership: Membership = Depends(get_membership),
-):
-    from pathlib import Path
-
-    url = payload.public_api_url.strip().rstrip("/")
-    if not url.startswith("https://"):
-        raise HTTPException(status_code=422, detail="Enter a valid public https:// URL (e.g. https://your-tunnel.trycloudflare.com).")
-    if url.endswith("/mcp"):
-        url = url[:-4].rstrip("/")
-
-    settings.public_api_url = url
-    env_path = Path(__file__).resolve().parents[3] / ".env"
-    if env_path.exists():
-        lines = env_path.read_text(encoding="utf-8").splitlines()
-        updated = False
-        out_lines = []
-        for line in lines:
-            if line.startswith("PUBLIC_API_URL="):
-                out_lines.append(f"PUBLIC_API_URL={url}")
-                updated = True
-            else:
-                out_lines.append(line)
-        if not updated:
-            out_lines.append(f"PUBLIC_API_URL={url}")
-        env_path.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
-
-    return {
-        "public_api_url": url,
-        "mcp_endpoint": f"{url}/mcp",
-        "oauth_authorization_server": f"{url}/.well-known/oauth-authorization-server",
-        "note": "Saved to .env. Restart uvicorn if it was started before this URL was set so OAuth discovery metadata updates.",
-    }
-
-
 @router.get("/status")
 def mcp_status(request: Request, membership: Membership = Depends(get_membership), db: Session = Depends(get_db)):
     buffer_integration = (

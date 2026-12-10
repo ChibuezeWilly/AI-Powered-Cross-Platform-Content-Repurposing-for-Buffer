@@ -33,8 +33,7 @@ def _build_transport_security() -> TransportSecuritySettings:
             allowed_hosts.append(host)
 
     if settings.app_env != "production":
-        allowed_hosts.extend(["testserver", "*.trycloudflare.com"])
-        allowed_origins.append("https://*.trycloudflare.com")
+        allowed_hosts.append("testserver")
 
     return TransportSecuritySettings(
         enable_dns_rebinding_protection=True,
