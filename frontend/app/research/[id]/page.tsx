@@ -19,8 +19,31 @@ type Opportunity = {
   sources: Source[];
 };
 type Report = { title: string; body: string };
+type StageRecord = {
+  id: string;
+  stage_name: string;
+  status: string;
+  input_count: number;
+  output_count: number;
+  rejected_count: number;
+  retry_count: number;
+  error: string | null;
+};
 type Payload = {
-  run: { status: string; stage: string; progress: number; limitations: { source: string; message: string }[]; error: string | null };
+  run: {
+    status: string;
+    stage: string;
+    progress: number;
+    sources_discovered?: number;
+    sources_processed?: number;
+    sources_rejected?: number;
+    insights_extracted?: number;
+    opportunities_generated?: number;
+    retry_count?: number;
+    limitations: { source: string; message: string }[];
+    error: string | null;
+  };
+  stages?: StageRecord[];
   sources: Source[];
   opportunities: Opportunity[];
   report: Report | null;
@@ -111,10 +134,46 @@ export default function RunPage() {
               {["queued", "running"].includes(data.run.status) ? <button className="ghost" type="button" disabled={controlBusy} onClick={() => control("pause")}>Pause research</button> : null}
               {data.run.status === "paused" ? <button className="primary" type="button" disabled={controlBusy} onClick={() => control("restart")}>Restart research</button> : null}
               {["queued", "running", "paused"].includes(data.run.status) ? <button className="warn" type="button" disabled={controlBusy} onClick={() => control("stop")}>Stop research</button> : null}
+              {["failed", "interrupted", "partially_completed"].includes(data.run.status) ? (
+                <button
+                  className="primary"
+                  type="button"
+                  disabled={controlBusy}
+                  onClick={async () => {
+                    setControlBusy(true);
+                    try {
+                      const run = await api<Payload["run"]>(`/api/v1/research/runs/${params.id}/retry-stage`, { method: "POST" });
+                      setData((current) => current ? { ...current, run } : current);
+                      setNotice("Retrying failed stage without repeating completed stages.");
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : "Could not retry stage.");
+                    } finally {
+                      setControlBusy(false);
+                    }
+                  }}
+                >
+                  Retry failed stage
+                </button>
+              ) : null}
               <button className="warn" type="button" disabled={controlBusy || ["queued", "running", "pausing", "stopping"].includes(data.run.status)} onClick={deleteRun}>
                 {["queued", "running", "pausing", "stopping"].includes(data.run.status) ? "Stop before deleting" : "Delete research"}
               </button>
             </div>
+            {data.stages && data.stages.length > 0 ? (
+              <div className="setup-preview stack" style={{ marginTop: 12 }}>
+                <label style={{ marginTop: 0 }}>Pipeline Stages</label>
+                {data.stages.map((st) => (
+                  <div key={st.id} className="row" style={{ justifyContent: "space-between", fontSize: "0.88rem" }}>
+                    <span>
+                      <strong>{st.stage_name}</strong>: {st.status} — in {st.input_count}, out {st.output_count}
+                      {st.rejected_count > 0 ? `, rejected ${st.rejected_count}` : ""}
+                      {st.error ? <span className="error"> · {st.error}</span> : null}
+                    </span>
+                    <span className="pill">{st.status}</span>
+                  </div>
+                ))}
+              </div>
+            ) : null}
             {data.run.limitations.map((note, index) => (
               <p key={index} className="muted">{note.source}: {note.message}</p>
             ))}

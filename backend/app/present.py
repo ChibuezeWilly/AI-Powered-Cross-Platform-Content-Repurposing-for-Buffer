@@ -55,6 +55,8 @@ def brand_out(brand: BrandProfile) -> dict:
         "name": brand.name,
         "website": brand.website,
         "industry": brand.industry,
+        "brand_type": getattr(brand, "brand_type", "business"),
+        "is_demo": bool(getattr(brand, "is_demo", False)),
         "business_description": brand.business_description,
         "product_description": brand.product_description,
         "onboarding_completed": brand.onboarding_completed,
@@ -72,6 +74,7 @@ def brand_out(brand: BrandProfile) -> dict:
             for pillar in brand.pillars
         ],
         "tones": list(voice.tones or []) if voice else [],
+        "writing_style": getattr(voice, "writing_style", "") if voice else "",
         "words_to_use": list(voice.words_to_use or []) if voice else [],
         "words_to_avoid": list(voice.words_to_avoid or []) if voice else [],
         "example_posts": list(voice.example_posts or []) if voice else [],
@@ -106,13 +109,23 @@ def source_out(source: ResearchSource) -> dict:
 def run_out(run: ResearchRun) -> dict:
     config = dict(run.config or {})
     config.pop("pending_items", None)
+    config.pop("allow_retry", None)
     return {
         "id": run.id,
         "brand_id": run.brand_id,
+        "title": getattr(run, "title", "") or "",
+        "research_type": getattr(run, "research_type", "topic") or "topic",
         "status": run.status,
         "stage": run.stage,
         "progress": run.progress,
         "stages_completed": list(run.stages_completed or []),
+        "sources_discovered": getattr(run, "sources_discovered", 0) or 0,
+        "sources_fetched": getattr(run, "sources_fetched", 0) or 0,
+        "sources_processed": getattr(run, "sources_processed", 0) or 0,
+        "sources_rejected": getattr(run, "sources_rejected", 0) or 0,
+        "insights_extracted": getattr(run, "insights_extracted", 0) or 0,
+        "opportunities_generated": getattr(run, "opportunities_generated", 0) or 0,
+        "retry_count": getattr(run, "retry_count", 0) or 0,
         "limitations": list(run.limitations or []),
         "error": run.error,
         "token_usage": run.token_usage or {},
@@ -141,6 +154,13 @@ def opportunity_out(opportunity: ContentOpportunity) -> dict:
         "score_explanation": opportunity.score_explanation,
         "evidence": list(opportunity.evidence or []),
         "status": opportunity.status,
+        "theme_id": getattr(opportunity, "theme_id", None),
+        "coverage_status": getattr(opportunity, "coverage_status", "insufficient_evidence"),
+        "coverage_explanation": getattr(opportunity, "coverage_explanation", ""),
+        "missing_angle": getattr(opportunity, "missing_angle", ""),
+        "confidence": getattr(opportunity, "confidence", "moderate"),
+        "limitations": list(getattr(opportunity, "limitations", None) or []),
+        "matched_brand_content": list(getattr(opportunity, "matched_brand_content", None) or []),
         "research_date": iso(opportunity.research_date),
         "sources": [source_out(source) for source in opportunity.sources],
     }
@@ -190,6 +210,8 @@ def idea_out(idea: ContentIdea, sources: list[ResearchSource] | None = None) -> 
         "platform": idea.platform,
         "format": idea.format,
         "body": clean_ready_to_post(idea.body),
+        "rich_content": getattr(idea, "rich_content", None) or {},
+        "brief": getattr(idea, "brief", None) or {},
         "notes": idea.notes,
         "source_ids": list(idea.source_ids or []),
         "sources": [source_out(source) for source in (sources or [])],

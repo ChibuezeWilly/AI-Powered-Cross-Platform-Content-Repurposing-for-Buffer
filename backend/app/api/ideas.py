@@ -136,6 +136,98 @@ def regenerate(
     return _ideas_out(db, [regenerate_section(db, idea, payload.section)])[0]
 
 
+@router.post("/ideas/{idea_id}/ai-edit")
+def ai_edit(
+    idea_id: str,
+    payload: dict,
+    membership: Membership = Depends(get_membership),
+    db: Session = Depends(get_db),
+):
+    from app.ai.llm import complete_json
+
+    idea = _idea(db, membership.workspace_id, idea_id)
+    action = str(payload.get("action") or "improve_clarity")
+    text = str(payload.get("text") or idea.body or "").strip()
+    tone = str(payload.get("tone") or "").strip()
+    instructions = str(payload.get("instructions") or "").strip()
+    if not text:
+        raise HTTPException(status_code=422, detail="Provide text to revise.")
+
+    action_prompts = {
+        "rewrite_selection": "Rewrite the supplied passage for stronger clarity and natural flow while preserving all factual claims.",
+        "shorten": "Shorten the supplied text into a tighter, punchier version without losing the core point.",
+        "expand": "Expand the supplied text with clearer explanation and structure without inventing unsupported facts or numbers.",
+        "improve_clarity": "Improve readability, sentence flow, and structure while keeping the original meaning.",
+        "change_tone": f"Rewrite the supplied text in a {tone or 'conversational'} tone while preserving all facts.",
+    }
+    directive = action_prompts.get(action, action_prompts["improve_clarity"])
+    if instructions:
+        directive += f" Additional user instructions: {instructions}"
+
+    res = complete_json(
+        f"{directive} Return JSON with keys: revised_text (string), summary (string).",
+        text[:6000],
+        f"studio ai_edit {action}",
+    )
+    if res.data and str(res.data.get("revised_text") or "").strip():
+        return {
+            "proposed_text": clean_ready_to_post(str(res.data["revised_text"])),
+            "summary": str(res.data.get("summary") or "AI revision ready for review."),
+            "note": res.note,
+        }
+
+    # Deterministic safe fallback
+    if action == "shorten":
+        sentences = [s.strip() for s in text.split(".") if s.strip()]
+        proposed = ". ".join(sentences[: max(1, len(sentences) // 2)]) + ("." if sentences else "")
+    else:
+        proposed = clean_ready_to_post(text)
+    return {
+        "proposed_text": proposed,
+        "summary": "Applied deterministic formatting cleanup (AI unavailable).",
+        "note": res.note,
+    }
+
+
+@router.post("/ideas/{idea_id}/duplicate")
+def duplicate_idea(
+    idea_id: str,
+    membership: Membership = Depends(get_membership),
+    db: Session = Depends(get_db),
+):
+    orig = _idea(db, membership.workspace_id, idea_id)
+    copy = ContentIdea(
+        workspace_id=orig.workspace_id,
+        brand_id=orig.brand_id,
+        opportunity_id=orig.opportunity_id,
+        pillar_id=orig.pillar_id,
+        status="draft",
+        title=f"{orig.title} (Copy)",
+        core_message=orig.core_message,
+        target_audience=orig.target_audience,
+        audience_problem=orig.audience_problem,
+        angle=orig.angle,
+        hook=orig.hook,
+        talking_points=list(orig.talking_points or []),
+        cta=orig.cta,
+        hashtags=list(orig.hashtags or []),
+        platform=orig.platform,
+        format=orig.format,
+        body=orig.body,
+        rich_content=dict(orig.rich_content or {}),
+        brief=dict(orig.brief or {}),
+        notes=orig.notes,
+        source_ids=list(orig.source_ids or []),
+        generation_meta={"duplicated_from": orig.id},
+    )
+    db.add(copy)
+    db.flush()
+    snapshot_edit(db, copy)
+    db.commit()
+    db.refresh(copy)
+    return _ideas_out(db, [copy])[0]
+
+
 @router.get("/ideas/{idea_id}/drafts")
 def drafts(idea_id: str, membership: Membership = Depends(get_membership), db: Session = Depends(get_db)):
     idea = _idea(db, membership.workspace_id, idea_id)

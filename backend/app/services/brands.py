@@ -27,6 +27,7 @@ def save_brand(db: Session, membership: Membership, payload: BrandWrite, brand: 
     brand.name = payload.name
     brand.website = payload.website
     brand.industry = payload.industry
+    brand.brand_type = payload.brand_type
     brand.business_description = payload.business_description
     brand.product_description = payload.product_description
     brand.onboarding_completed = True
@@ -41,6 +42,7 @@ def save_brand(db: Session, membership: Membership, payload: BrandWrite, brand: 
     for index, pillar in enumerate(payload.pillars):
         db.add(ContentPillar(brand_id=brand.id, name=pillar.name.strip(), description=pillar.description.strip(), position=index))
     voice.tones = list(payload.tones)
+    voice.writing_style = payload.writing_style.strip()
     voice.words_to_use = [item.strip() for item in payload.words_to_use if item.strip()]
     voice.words_to_avoid = [item.strip() for item in payload.words_to_avoid if item.strip()]
     voice.example_posts = list(payload.example_posts)

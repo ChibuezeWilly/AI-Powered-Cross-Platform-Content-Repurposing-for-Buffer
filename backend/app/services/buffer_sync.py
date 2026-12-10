@@ -183,12 +183,17 @@ def connect_saved(db: Session, workspace_id: str) -> Integration:
     return _integration(db, workspace_id)
 
 
-def disconnect_integration(db: Session, workspace_id: str) -> Integration | None:
+def disconnect_integration(db: Session, workspace_id: str, *, clear_secret: bool = False) -> Integration | None:
     integration = _integration(db, workspace_id)
     if integration is None:
         return None
     integration.status = "disconnected"
     integration.last_error = None
+    if clear_secret:
+        integration.secret_blob = ""
+        integration.details = {}
+        db.query(BufferChannel).filter(BufferChannel.workspace_id == workspace_id).delete(synchronize_session=False)
+        db.query(BufferOrganization).filter(BufferOrganization.workspace_id == workspace_id).delete(synchronize_session=False)
     db.commit()
     db.refresh(integration)
     return integration

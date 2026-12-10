@@ -13,6 +13,13 @@ class Settings(BaseSettings):
     research_inline: bool = False
     cors_origins: str = "http://localhost:3000"
     public_app_url: str = "http://localhost:3000"
+    public_api_url: str = Field(
+        default="http://localhost:8000",
+        validation_alias=AliasChoices("PUBLIC_API_URL", "BASE_URL", "MCP_SERVER_URL"),
+    )
+    mcp_allowed_hosts: str = ""
+    mcp_access_token_expire_seconds: int = 3600
+    mcp_refresh_token_expire_days: int = 30
     access_token_expire_minutes: int = 1440
 
     hf_token: str = ""
@@ -47,6 +54,7 @@ class Settings(BaseSettings):
     buffer_client_secret: str = ""
     buffer_redirect_uri: str = "http://localhost:8000/api/v1/buffer/oauth/callback"
     buffer_api_url: str = "https://api.buffer.com"
+    buffer_mcp_url: str = "https://mcp.buffer.com/mcp"
     buffer_auth_url: str = "https://auth.buffer.com/auth"
     buffer_token_url: str = "https://auth.buffer.com/token"
 

@@ -161,17 +161,222 @@ def list_runs(
 
 @router.get("/research/runs/{run_id}")
 def get_run(run_id: str, membership: Membership = Depends(get_membership), db: Session = Depends(get_db)):
+    from app.models import AudienceSignal, ConversationTheme, ResearchFinding, ResearchStageRecord
+    from app.present import iso
+
     run = _run(db, membership.workspace_id, run_id)
     queries = db.query(SearchQueryRecord).filter(SearchQueryRecord.run_id == run.id).all()
     sources = db.query(ResearchSource).filter(ResearchSource.run_id == run.id).all()
     opportunities = db.query(ContentOpportunity).filter(ContentOpportunity.run_id == run.id).all()
+    signals = db.query(AudienceSignal).filter(AudienceSignal.run_id == run.id).all()
+    themes = db.query(ConversationTheme).filter(ConversationTheme.run_id == run.id).all()
+    stages = db.query(ResearchStageRecord).filter(ResearchStageRecord.run_id == run.id).order_by(ResearchStageRecord.started_at.asc()).all()
+    findings = db.query(ResearchFinding).filter(ResearchFinding.run_id == run.id).all()
     report = db.query(ResearchReport).filter(ResearchReport.run_id == run.id).one_or_none()
     return {
         "run": run_out(run),
+        "stages": [
+            {
+                "id": st.id,
+                "stage_name": st.stage_name,
+                "status": st.status,
+                "input_count": st.input_count,
+                "output_count": st.output_count,
+                "rejected_count": st.rejected_count,
+                "retry_count": st.retry_count,
+                "error": st.error,
+                "started_at": iso(st.started_at),
+                "finished_at": iso(st.finished_at),
+            }
+            for st in stages
+        ],
+        "findings": [
+            {
+                "id": f.id,
+                "finding_type": f.finding_type,
+                "title": f.title,
+                "description": f.description,
+                "source_ids": list(f.source_ids or []),
+                "excerpts": list(f.excerpts or []),
+                "confidence": f.confidence,
+                "first_observed_at": iso(f.first_observed_at),
+                "last_observed_at": iso(f.last_observed_at),
+            }
+            for f in findings
+        ],
         "queries": [{"id": q.id, "query": q.query, "rationale": q.rationale} for q in queries],
         "sources": [source_out(source) for source in sources],
+        "signals": [
+            {
+                "id": s.id,
+                "signal_type": s.signal_type,
+                "summary": s.summary,
+                "source_title": s.source_title,
+                "source_url": s.source_url,
+                "source_excerpt": s.source_excerpt,
+                "source_type": s.source_type,
+                "published_at": iso(s.published_at),
+            }
+            for s in signals
+        ],
+        "themes": [
+            {
+                "id": t.id,
+                "title": t.title,
+                "problem_statement": t.problem_statement,
+                "why_it_matters": t.why_it_matters,
+                "audience_segment": t.audience_segment,
+                "recurrence": t.recurrence,
+                "signal_count": t.signal_count,
+                "independent_source_count": t.independent_source_count,
+                "coverage_status": t.coverage_status,
+                "coverage_explanation": t.coverage_explanation,
+                "matched_brand_content": list(t.matched_brand_content or []),
+            }
+            for t in themes
+        ],
         "opportunities": [opportunity_out(item) for item in opportunities],
         "report": report_out(report) if report else None,
+    }
+
+
+@router.post("/research/runs/{run_id}/retry-stage")
+async def retry_failed_stage(
+    run_id: str,
+    background: BackgroundTasks,
+    membership: Membership = Depends(get_membership),
+    db: Session = Depends(get_db),
+):
+    from sqlalchemy.orm.attributes import flag_modified
+
+    run = _run(db, membership.workspace_id, run_id)
+    if run.status not in {"failed", "interrupted", "partially_completed"}:
+        raise HTTPException(status_code=409, detail="Only failed or interrupted runs can retry a stage.")
+    run.status = "queued"
+    run.error = None
+    run.finished_at = None
+    run.retry_count = (run.retry_count or 0) + 1
+    run.config = {**(run.config or {}), "allow_retry": True}
+    flag_modified(run, "config")
+    job = db.query(JobRecord).filter(JobRecord.research_run_id == run.id).one_or_none()
+    if job is not None:
+        job.status = "queued"
+        job.error = None
+    execution = await enqueue_research(run.id)
+    run.execution = execution
+    db.commit()
+    if execution == "inline":
+        background.add_task(run_research_job, run.id, "inline")
+    db.refresh(run)
+    return run_out(run)
+
+
+@router.get("/research/findings")
+def list_findings(
+    brand_id: str,
+    finding_type: str = "",
+    membership: Membership = Depends(get_membership),
+    db: Session = Depends(get_db),
+):
+    from app.models import ResearchFinding
+    from app.present import iso
+
+    brand_in_workspace(db, membership, brand_id)
+    q = db.query(ResearchFinding).filter(
+        ResearchFinding.workspace_id == membership.workspace_id,
+        ResearchFinding.brand_id == brand_id,
+    )
+    if finding_type.strip():
+        q = q.filter(ResearchFinding.finding_type == finding_type.strip().lower())
+    rows = q.order_by(ResearchFinding.created_at.desc()).limit(60).all()
+    return {
+        "findings": [
+            {
+                "id": f.id,
+                "run_id": f.run_id,
+                "finding_type": f.finding_type,
+                "title": f.title,
+                "description": f.description,
+                "source_ids": list(f.source_ids or []),
+                "excerpts": list(f.excerpts or []),
+                "confidence": f.confidence,
+                "first_observed_at": iso(f.first_observed_at),
+                "last_observed_at": iso(f.last_observed_at),
+            }
+            for f in rows
+        ]
+    }
+
+
+@router.get("/research/signals")
+def list_signals(
+    brand_id: str,
+    membership: Membership = Depends(get_membership),
+    db: Session = Depends(get_db),
+):
+    from app.models import AudienceSignal
+    from app.present import iso
+
+    brand_in_workspace(db, membership, brand_id)
+    rows = (
+        db.query(AudienceSignal)
+        .filter(AudienceSignal.workspace_id == membership.workspace_id, AudienceSignal.brand_id == brand_id)
+        .order_by(AudienceSignal.created_at.desc())
+        .limit(60)
+        .all()
+    )
+    return {
+        "signals": [
+            {
+                "id": s.id,
+                "run_id": s.run_id,
+                "signal_type": s.signal_type,
+                "summary": s.summary,
+                "source_title": s.source_title,
+                "source_url": s.source_url,
+                "source_excerpt": s.source_excerpt,
+                "source_type": s.source_type,
+                "published_at": iso(s.published_at),
+            }
+            for s in rows
+        ]
+    }
+
+
+@router.get("/research/themes")
+def list_themes(
+    brand_id: str,
+    membership: Membership = Depends(get_membership),
+    db: Session = Depends(get_db),
+):
+    from app.models import ConversationTheme
+
+    brand_in_workspace(db, membership, brand_id)
+    rows = (
+        db.query(ConversationTheme)
+        .filter(ConversationTheme.workspace_id == membership.workspace_id, ConversationTheme.brand_id == brand_id)
+        .order_by(ConversationTheme.created_at.desc())
+        .limit(30)
+        .all()
+    )
+    return {
+        "themes": [
+            {
+                "id": t.id,
+                "run_id": t.run_id,
+                "title": t.title,
+                "problem_statement": t.problem_statement,
+                "why_it_matters": t.why_it_matters,
+                "audience_segment": t.audience_segment,
+                "recurrence": t.recurrence,
+                "signal_count": t.signal_count,
+                "independent_source_count": t.independent_source_count,
+                "coverage_status": t.coverage_status,
+                "coverage_explanation": t.coverage_explanation,
+                "matched_brand_content": list(t.matched_brand_content or []),
+            }
+            for t in rows
+        ]
     }
 
 
@@ -197,6 +402,25 @@ def get_opportunity(opportunity_id: str, membership: Membership = Depends(get_me
     row = db.get(ContentOpportunity, opportunity_id)
     if row is None or row.workspace_id != membership.workspace_id:
         raise HTTPException(status_code=404, detail="Opportunity not found.")
+    return opportunity_out(row)
+
+
+@router.post("/opportunities/{opportunity_id}/status")
+def set_opportunity_status(
+    opportunity_id: str,
+    payload: dict,
+    membership: Membership = Depends(get_membership),
+    db: Session = Depends(get_db),
+):
+    row = db.get(ContentOpportunity, opportunity_id)
+    if row is None or row.workspace_id != membership.workspace_id:
+        raise HTTPException(status_code=404, detail="Opportunity not found.")
+    status = str(payload.get("status") or "").strip().lower()
+    if status not in {"discovered", "saved", "dismissed"}:
+        raise HTTPException(status_code=422, detail="Status must be discovered, saved, or dismissed.")
+    row.status = status
+    db.commit()
+    db.refresh(row)
     return opportunity_out(row)
 
 

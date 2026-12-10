@@ -219,19 +219,28 @@ def _items_from_search_response(response, provider: str, query: str) -> list[Sou
 
 def _duckduckgo(queries: list[str], client: httpx.Client | None = None) -> SourceHit:
     from ddgs import DDGS
-    from langchain_core.tools import tool
-
-    @tool("duckduckgo_search")
-    def search(query: str) -> list[dict]:
-        """Search DuckDuckGo for web pages matching a query."""
-        try:
-            return list(DDGS().text(query, max_results=5, backend="duckduckgo"))
-        except Exception:
-            return list(DDGS().text(query, max_results=5))
 
     items: list[SourceItem] = []
     limitations: list[dict] = []
-    return _run_langchain_search(search, "duckduckgo", queries, items, limitations)
+    for query in queries:
+        failure = None
+        for attempt in range(2):
+            try:
+                response = list(DDGS().text(query, max_results=5))
+                items.extend(_items_from_search_response(response, "duckduckgo", query))
+                failure = None
+                break
+            except Exception as exc:  # noqa: BLE001
+                message = str(exc).strip()
+                if "no results found" in message.lower():
+                    failure = None
+                    break
+                failure = exc
+                if attempt == 0:
+                    continue
+        if failure is not None:
+            limitations.append({"source": "duckduckgo", "message": f"DuckDuckGo could not complete this search query: {failure}"})
+    return SourceHit(items=items, limitations=limitations)
 
 
 def _google_cse(queries: list[str], client: httpx.Client | None = None) -> SourceHit:

@@ -71,6 +71,8 @@ class BrandProfile(Base):
     name: Mapped[str] = mapped_column(String(200))
     website: Mapped[str] = mapped_column(String(500), default="")
     industry: Mapped[str] = mapped_column(String(200), default="")
+    brand_type: Mapped[str] = mapped_column(String(48), default="business")
+    is_demo: Mapped[bool] = mapped_column(Boolean, default=False)
     business_description: Mapped[str] = mapped_column(Text, default="")
     product_description: Mapped[str] = mapped_column(Text, default="")
     onboarding_completed: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -126,6 +128,7 @@ class BrandVoice(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     brand_id: Mapped[str] = mapped_column(ForeignKey("brand_profiles.id", ondelete="CASCADE"), unique=True)
     tones: Mapped[list] = mapped_column(JSON, default=list)
+    writing_style: Mapped[str] = mapped_column(Text, default="")
     words_to_use: Mapped[list] = mapped_column(JSON, default=list)
     words_to_avoid: Mapped[list] = mapped_column(JSON, default=list)
     example_posts: Mapped[list] = mapped_column(JSON, default=list)
@@ -182,6 +185,15 @@ class ResearchRun(Base):
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     token_usage: Mapped[dict] = mapped_column(JSON, default=dict)
     execution: Mapped[str] = mapped_column(String(32), default="arq")
+    title: Mapped[str] = mapped_column(String(300), default="")
+    research_type: Mapped[str] = mapped_column(String(48), default="topic")
+    sources_discovered: Mapped[int] = mapped_column(Integer, default=0)
+    sources_fetched: Mapped[int] = mapped_column(Integer, default=0)
+    sources_processed: Mapped[int] = mapped_column(Integer, default=0)
+    sources_rejected: Mapped[int] = mapped_column(Integer, default=0)
+    insights_extracted: Mapped[int] = mapped_column(Integer, default=0)
+    opportunities_generated: Mapped[int] = mapped_column(Integer, default=0)
+    retry_count: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -241,6 +253,13 @@ class ContentOpportunity(Base):
     score_explanation: Mapped[str] = mapped_column(Text, default="")
     evidence: Mapped[list] = mapped_column(JSON, default=list)
     status: Mapped[str] = mapped_column(String(32), default="discovered")
+    theme_id: Mapped[str | None] = mapped_column(ForeignKey("conversation_themes.id", ondelete="SET NULL"), nullable=True)
+    coverage_status: Mapped[str] = mapped_column(String(48), default="insufficient_evidence")
+    coverage_explanation: Mapped[str] = mapped_column(Text, default="")
+    missing_angle: Mapped[str] = mapped_column(Text, default="")
+    confidence: Mapped[str] = mapped_column(String(32), default="moderate")
+    limitations: Mapped[list] = mapped_column(JSON, default=list)
+    matched_brand_content: Mapped[list] = mapped_column(JSON, default=list)
     research_date: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     sources: Mapped[list[ResearchSource]] = relationship(secondary="opportunity_sources", lazy="selectin")
@@ -292,6 +311,8 @@ class ContentIdea(Base):
     platform: Mapped[str] = mapped_column(String(32), default="linkedin")
     format: Mapped[str] = mapped_column(String(64), default="educational")
     body: Mapped[str] = mapped_column(Text, default="")
+    rich_content: Mapped[dict] = mapped_column(JSON, default=dict)
+    brief: Mapped[dict] = mapped_column(JSON, default=dict)
     notes: Mapped[str] = mapped_column(Text, default="")
     source_ids: Mapped[list] = mapped_column(JSON, default=list)
     generation_meta: Mapped[dict] = mapped_column(JSON, default=dict)
@@ -492,3 +513,306 @@ class RepurposedVariant(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
     session: Mapped[RepurposeSession] = relationship(back_populates="variants")
+
+
+class McpOAuthClient(Base):
+    __tablename__ = "mcp_oauth_clients"
+
+    client_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    client_name: Mapped[str] = mapped_column(String(200), default="MCP Client")
+    client_secret_hash: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    redirect_uris: Mapped[list] = mapped_column(JSON, default=list)
+    grant_types: Mapped[list] = mapped_column(JSON, default=list)
+    response_types: Mapped[list] = mapped_column(JSON, default=list)
+    scope: Mapped[str] = mapped_column(Text, default="")
+    token_endpoint_auth_method: Mapped[str] = mapped_column(String(64), default="none")
+    metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class McpAuthRequest(Base):
+    __tablename__ = "mcp_auth_requests"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    client_id: Mapped[str] = mapped_column(ForeignKey("mcp_oauth_clients.client_id", ondelete="CASCADE"), index=True)
+    redirect_uri: Mapped[str] = mapped_column(String(2000))
+    redirect_uri_provided_explicitly: Mapped[bool] = mapped_column(Boolean, default=True)
+    state: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    code_challenge: Mapped[str] = mapped_column(String(256))
+    scopes: Mapped[list] = mapped_column(JSON, default=list)
+    resource: Mapped[str | None] = mapped_column(String(2000), nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class McpAuthorizationCode(Base):
+    __tablename__ = "mcp_authorization_codes"
+
+    code_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    client_id: Mapped[str] = mapped_column(ForeignKey("mcp_oauth_clients.client_id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    redirect_uri: Mapped[str] = mapped_column(String(2000))
+    redirect_uri_provided_explicitly: Mapped[bool] = mapped_column(Boolean, default=True)
+    code_challenge: Mapped[str] = mapped_column(String(256))
+    scopes: Mapped[list] = mapped_column(JSON, default=list)
+    resource: Mapped[str | None] = mapped_column(String(2000), nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class McpConnection(Base):
+    __tablename__ = "mcp_connections"
+    __table_args__ = (Index("ix_mcp_conn_ws_user", "workspace_id", "user_id"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    client_id: Mapped[str] = mapped_column(ForeignKey("mcp_oauth_clients.client_id", ondelete="CASCADE"), index=True)
+    client_name: Mapped[str] = mapped_column(String(200), default="MCP Client")
+    scopes: Mapped[list] = mapped_column(JSON, default=list)
+    status: Mapped[str] = mapped_column(String(32), default="active")
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class McpToken(Base):
+    __tablename__ = "mcp_tokens"
+    __table_args__ = (Index("ix_mcp_tokens_conn_type", "connection_id", "token_type"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    connection_id: Mapped[str] = mapped_column(ForeignKey("mcp_connections.id", ondelete="CASCADE"), index=True)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    client_id: Mapped[str] = mapped_column(ForeignKey("mcp_oauth_clients.client_id", ondelete="CASCADE"), index=True)
+    token_type: Mapped[str] = mapped_column(String(16))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    scopes: Mapped[list] = mapped_column(JSON, default=list)
+    resource: Mapped[str | None] = mapped_column(String(2000), nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class FirstPartySource(Base):
+    __tablename__ = "first_party_sources"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    brand_id: Mapped[str] = mapped_column(ForeignKey("brand_profiles.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(String(300))
+    source_kind: Mapped[str] = mapped_column(String(48), default="csv_feedback")
+    filename: Mapped[str] = mapped_column(String(300), default="")
+    raw_text: Mapped[str] = mapped_column(Text, default="")
+    entries: Mapped[list] = mapped_column(JSON, default=list)
+    entry_count: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class BrandContentItem(Base):
+    __tablename__ = "brand_content_items"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    brand_id: Mapped[str] = mapped_column(ForeignKey("brand_profiles.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(Text, default="")
+    url: Mapped[str] = mapped_column(String(2000), default="")
+    source_kind: Mapped[str] = mapped_column(String(48), default="imported")
+    platform: Mapped[str] = mapped_column(String(48), default="website")
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    excerpt: Mapped[str] = mapped_column(Text, default="")
+    content_text: Mapped[str] = mapped_column(Text, default="")
+    topics: Mapped[list] = mapped_column(JSON, default=list)
+    is_demo: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AudienceSignal(Base):
+    __tablename__ = "audience_signals"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    run_id: Mapped[str] = mapped_column(ForeignKey("research_runs.id", ondelete="CASCADE"), index=True)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    brand_id: Mapped[str] = mapped_column(ForeignKey("brand_profiles.id", ondelete="CASCADE"), index=True)
+    signal_type: Mapped[str] = mapped_column(String(32), default="discussion")
+    summary: Mapped[str] = mapped_column(Text, default="")
+    source_id: Mapped[str | None] = mapped_column(ForeignKey("research_sources.id", ondelete="SET NULL"), nullable=True)
+    first_party_source_id: Mapped[str | None] = mapped_column(
+        ForeignKey("first_party_sources.id", ondelete="SET NULL"), nullable=True
+    )
+    source_title: Mapped[str] = mapped_column(Text, default="")
+    source_url: Mapped[str] = mapped_column(String(2000), default="")
+    source_excerpt: Mapped[str] = mapped_column(Text, default="")
+    source_type: Mapped[str] = mapped_column(String(32), default="web")
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ConversationTheme(Base):
+    __tablename__ = "conversation_themes"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    run_id: Mapped[str] = mapped_column(ForeignKey("research_runs.id", ondelete="CASCADE"), index=True)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    brand_id: Mapped[str] = mapped_column(ForeignKey("brand_profiles.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(Text, default="")
+    problem_statement: Mapped[str] = mapped_column(Text, default="")
+    why_it_matters: Mapped[str] = mapped_column(Text, default="")
+    audience_segment: Mapped[str] = mapped_column(Text, default="")
+    recurrence: Mapped[str] = mapped_column(String(32), default="isolated")
+    signal_count: Mapped[int] = mapped_column(Integer, default=1)
+    independent_source_count: Mapped[int] = mapped_column(Integer, default=1)
+    coverage_status: Mapped[str] = mapped_column(String(48), default="insufficient_evidence")
+    coverage_explanation: Mapped[str] = mapped_column(Text, default="")
+    matched_brand_content: Mapped[list] = mapped_column(JSON, default=list)
+    signal_ids: Mapped[list] = mapped_column(JSON, default=list)
+    source_ids: Mapped[list] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class McpToolExecution(Base):
+    __tablename__ = "mcp_tool_executions"
+    __table_args__ = (Index("ix_mcp_exec_ws_created", "workspace_id", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    tool_name: Mapped[str] = mapped_column(String(120), index=True)
+    provider: Mapped[str] = mapped_column(String(64), default="content_radar")
+    arguments_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    status: Mapped[str] = mapped_column(String(32), default="succeeded")
+    result_summary: Mapped[str] = mapped_column(Text, default="")
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class PublishingJob(Base):
+    __tablename__ = "publishing_jobs"
+    __table_args__ = (Index("ix_pub_jobs_ws_created", "workspace_id", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    provider: Mapped[str] = mapped_column(String(48), default="buffer")
+    idea_id: Mapped[str | None] = mapped_column(ForeignKey("content_ideas.id", ondelete="SET NULL"), nullable=True)
+    channel_id: Mapped[str | None] = mapped_column(ForeignKey("buffer_channels.id", ondelete="SET NULL"), nullable=True)
+    action: Mapped[str] = mapped_column(String(32), default="draft")
+    idempotency_key: Mapped[str] = mapped_column(String(120), unique=True)
+    status: Mapped[str] = mapped_column(String(32), default="pending")
+    provider_post_id: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    scheduled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    response_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class ResearchStageRecord(Base):
+    __tablename__ = "research_stages"
+    __table_args__ = (UniqueConstraint("run_id", "stage_name", name="uq_research_stage_name"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    run_id: Mapped[str] = mapped_column(ForeignKey("research_runs.id", ondelete="CASCADE"), index=True)
+    stage_name: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(32), default="queued")
+    input_count: Mapped[int] = mapped_column(Integer, default=0)
+    output_count: Mapped[int] = mapped_column(Integer, default=0)
+    rejected_count: Mapped[int] = mapped_column(Integer, default=0)
+    retry_count: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ResearchFinding(Base):
+    __tablename__ = "research_findings"
+    __table_args__ = (Index("ix_findings_brand_type", "brand_id", "finding_type"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    run_id: Mapped[str] = mapped_column(ForeignKey("research_runs.id", ondelete="CASCADE"), index=True)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    brand_id: Mapped[str] = mapped_column(ForeignKey("brand_profiles.id", ondelete="CASCADE"), index=True)
+    finding_type: Mapped[str] = mapped_column(String(48), default="discussion")
+    title: Mapped[str] = mapped_column(Text, default="")
+    description: Mapped[str] = mapped_column(Text, default="")
+    source_ids: Mapped[list] = mapped_column(JSON, default=list)
+    excerpts: Mapped[list] = mapped_column(JSON, default=list)
+    confidence: Mapped[str] = mapped_column(String(32), default="moderate")
+    first_observed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_observed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AIProviderConnection(Base):
+    __tablename__ = "ai_provider_connections"
+    __table_args__ = (Index("ix_ai_prov_ws_user", "workspace_id", "user_id"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    provider: Mapped[str] = mapped_column(String(32))
+    label: Mapped[str] = mapped_column(String(200), default="")
+    secret_blob: Mapped[str] = mapped_column(Text, default="")
+    selected_model: Mapped[str] = mapped_column(String(200), default="")
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False)
+    status: Mapped[str] = mapped_column(String(32), default="active")
+    last_tested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class AIConversation(Base):
+    __tablename__ = "ai_conversations"
+    __table_args__ = (Index("ix_ai_conv_ws_user", "workspace_id", "user_id"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    brand_id: Mapped[str | None] = mapped_column(ForeignKey("brand_profiles.id", ondelete="SET NULL"), nullable=True)
+    title: Mapped[str] = mapped_column(String(300), default="New research chat")
+    context_type: Mapped[str] = mapped_column(String(48), default="general")
+    context_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    provider_connection_id: Mapped[str | None] = mapped_column(
+        ForeignKey("ai_provider_connections.id", ondelete="SET NULL"), nullable=True
+    )
+    model: Mapped[str] = mapped_column(String(200), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class AIMessage(Base):
+    __tablename__ = "ai_messages"
+    __table_args__ = (Index("ix_ai_msg_conv_created", "conversation_id", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    conversation_id: Mapped[str] = mapped_column(ForeignKey("ai_conversations.id", ondelete="CASCADE"), index=True)
+    role: Mapped[str] = mapped_column(String(32))
+    content: Mapped[str] = mapped_column(Text, default="")
+    citations: Mapped[list] = mapped_column(JSON, default=list)
+    tool_calls: Mapped[list] = mapped_column(JSON, default=list)
+    provider: Mapped[str] = mapped_column(String(32), default="")
+    model: Mapped[str] = mapped_column(String(200), default="")
+    usage: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AIToolExecution(Base):
+    __tablename__ = "ai_tool_executions"
+    __table_args__ = (Index("ix_ai_tool_exec_conv", "conversation_id", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    conversation_id: Mapped[str] = mapped_column(ForeignKey("ai_conversations.id", ondelete="CASCADE"), index=True)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    tool_name: Mapped[str] = mapped_column(String(120))
+    arguments_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    status: Mapped[str] = mapped_column(String(32), default="succeeded")
+    result_summary: Mapped[str] = mapped_column(Text, default="")
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

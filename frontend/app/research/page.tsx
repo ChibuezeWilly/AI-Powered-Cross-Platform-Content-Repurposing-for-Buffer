@@ -5,7 +5,7 @@ import Shell from "@/components/Shell";
 import { api } from "@/lib/api";
 
 type Brand = { id: string; name: string };
-type Run = { id: string; status: string; stage: string; progress: number; limitations: { source: string; message: string }[]; error: string | null };
+type Run = { id: string; status: string; stage: string; progress: number; created_at: string | null; limitations: { source: string; message: string }[]; error: string | null };
 type QueryItem = { id: string; query: string; rationale: string };
 type Source = { id: string; title: string; url: string; domain: string; published_at: string | null; excerpt: string };
 type Opportunity = {
@@ -29,6 +29,11 @@ type RunDetail = {
 };
 
 const ACTIVE_STATUSES = new Set(["queued", "running", "pausing", "stopping"]);
+
+function researchDate(value: string | null) {
+  if (!value) return "Date unavailable";
+  return new Intl.DateTimeFormat(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" }).format(new Date(value));
+}
 
 export default function ResearchPage() {
   const [brands, setBrands] = useState<Brand[]>([]);
@@ -170,8 +175,8 @@ export default function ResearchPage() {
     <Shell title="Research">
       {error ? <p className="error">{error}</p> : null}
       {notice ? <p className="ok">{notice}</p> : null}
-      <div className="grid two" style={{ alignItems: "start" }}>
-        <div className="stack">
+      <div className="grid two research-layout" style={{ alignItems: "start" }}>
+        <div className="stack research-column">
           <section className="card stack">
             <p className="muted">Runs search public sources, then keep only items inside the brand window. Missing providers are reported on the run.</p>
             <label htmlFor="brand">Brand</label>
@@ -219,6 +224,7 @@ export default function ResearchPage() {
                   </h2>
                   <a href={`/research/${run.id}`} className="muted">Open full page</a>
                 </div>
+                <p className="muted research-date">Last research: {researchDate(run.created_at)}</p>
                 <p className="muted">{run.stage} · {run.progress}%</p>
                 {run.limitations.slice(0, 2).map((note, index) => (
                   <p key={index} className="muted">{note.source}: {note.message}</p>
@@ -236,8 +242,8 @@ export default function ResearchPage() {
           </div>
         </div>
 
-        <aside className="stack" style={{ height: "100vh", minHeight: 0 }}>
-          <section className="card stack" style={{ height: "100%", minHeight: 0, overflow: "hidden", display: "flex", flexDirection: "column" }}>
+        <aside className="stack research-column">
+          <section className="card stack research-detail">
             <div className="row" style={{ justifyContent: "space-between" }}>
               <h2>What research is getting</h2>
               {detail?.run ? <span className="pill">{detail.run.status} · {detail.run.progress}%</span> : null}

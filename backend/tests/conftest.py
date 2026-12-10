@@ -4,6 +4,7 @@ os.environ["DATABASE_URL"] = "sqlite://"
 os.environ["RESEARCH_INLINE"] = "true"
 os.environ["SECRET_KEY"] = "test-secret-key-with-32-bytes-min"
 os.environ["HF_TOKEN"] = ""
+os.environ["GROQ_API_KEY"] = ""
 
 import pytest
 from fastapi.testclient import TestClient

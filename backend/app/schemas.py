@@ -34,12 +34,17 @@ ContentFormat = Literal[
     "x_thread",
     "instagram_caption",
     "facebook_post",
+    "blog_outline",
+    "blog_article",
+    "video_script",
+    "newsletter",
     "educational",
     "opinion",
     "founder_story",
     "how_to",
     "industry_commentary",
 ]
+BrandType = Literal["creator", "startup", "business", "agency", "established_company", "other"]
 
 
 def clean_brand_text(value: str) -> str:
@@ -143,6 +148,7 @@ class BrandWrite(BaseModel):
     name: str = Field(min_length=2, max_length=200)
     website: str = ""
     industry: str = Field(min_length=2, max_length=200)
+    brand_type: BrandType = "business"
     business_description: str = Field(min_length=10)
     product_description: str = Field(min_length=10)
     target_audience: list[str] = Field(min_length=1)
@@ -156,6 +162,7 @@ class BrandWrite(BaseModel):
     goals: list[Goal] = Field(min_length=1)
     platforms: list[Platform] = Field(min_length=1)
     tones: list[Tone] = Field(min_length=1)
+    writing_style: str = ""
     words_to_use: list[str] = Field(default_factory=list)
     words_to_avoid: list[str] = Field(default_factory=list)
     example_posts: list[str] = Field(default_factory=list)
@@ -282,6 +289,8 @@ class IdeaPatch(BaseModel):
     platform: Platform | None = None
     format: ContentFormat | None = None
     body: str | None = None
+    rich_content: dict | None = None
+    brief: dict | None = None
     notes: str | None = None
     status: IdeaStatus | None = None
     pillar_id: str | None = None

@@ -10,12 +10,14 @@ from sqlalchemy.orm.attributes import flag_modified
 from app.ai.llm import complete_json
 from app.database import SessionLocal
 from app.models import (
+    AudienceSignal,
     BrandProfile,
     ContentOpportunity,
     OpportunitySource,
     ResearchReport,
     ResearchRun,
     ResearchSource,
+    ResearchStageRecord,
     SearchQueryRecord,
     utcnow,
 )
@@ -270,11 +272,52 @@ def _is_connection_error(exc: Exception | str) -> bool:
     )
 
 
+def _stage_start(db: Session, run: ResearchRun, stage_name: str, input_count: int = 0) -> ResearchStageRecord:
+    rec = (
+        db.query(ResearchStageRecord)
+        .filter(ResearchStageRecord.run_id == run.id, ResearchStageRecord.stage_name == stage_name)
+        .one_or_none()
+    )
+    if rec is None:
+        rec = ResearchStageRecord(run_id=run.id, stage_name=stage_name)
+        db.add(rec)
+    else:
+        rec.retry_count = (rec.retry_count or 0) + 1
+    rec.status = "running"
+    rec.input_count = input_count
+    rec.error = None
+    rec.started_at = utcnow()
+    rec.finished_at = None
+    db.commit()
+    db.refresh(rec)
+    return rec
+
+
+def _stage_end(
+    db: Session,
+    rec: ResearchStageRecord,
+    *,
+    status: str = "completed",
+    output_count: int = 0,
+    rejected_count: int = 0,
+    error: str | None = None,
+) -> None:
+    rec.status = status
+    rec.output_count = output_count
+    rec.rejected_count = rejected_count
+    rec.error = error
+    rec.finished_at = utcnow()
+    db.commit()
+
+
 def execute_run(run_id: str, raise_on_error: bool = False) -> None:
     db = SessionLocal()
+    current_stage: ResearchStageRecord | None = None
     try:
         run = db.get(ResearchRun, run_id)
-        if run is None or run.status in {"completed", "insufficient", "failed", "paused", "stopped"}:
+        if run is None or run.status in {"completed", "insufficient", "paused", "stopped"}:
+            return
+        if run.status == "failed" and not (run.config or {}).get("allow_retry"):
             return
         run.status = "running"
         run.error = None
@@ -283,56 +326,87 @@ def execute_run(run_id: str, raise_on_error: bool = False) -> None:
         ctx = load_context(db, run.brand_id)
         window_hours = int((run.config or {}).get("time_window_hours") or ctx["window_hours"] or 72)
         window_start = utcnow() - timedelta(hours=window_hours)
+
         if "planner" not in (run.stages_completed or []):
             if _honor_run_control(db, run): return
             runtime.checkpoint("planner")
+            current_stage = _stage_start(db, run, "planner")
             queries = plan_queries(db, run, ctx)
             for item in queries:
                 db.add(SearchQueryRecord(run_id=run.id, query=item["query"], rationale=item["rationale"]))
+            _stage_end(db, current_stage, status="completed", output_count=len(queries))
             _finish_stage(db, run, "planner")
+
         if "collector" not in (run.stages_completed or []):
             if _honor_run_control(db, run): return
             runtime.checkpoint("collector")
             queries = [row.query for row in db.query(SearchQueryRecord).filter(SearchQueryRecord.run_id == run.id)]
+            current_stage = _stage_start(db, run, "collector", input_count=len(queries))
             items, limitations = _collect(ctx, queries, window_start)
             for note in limitations:
                 _limit(run, note.get("source", "source"), note.get("message", "Source limitation"))
             if not items and limitations and all(_is_connection_error(note.get("message", "")) for note in limitations):
+                _stage_end(db, current_stage, status="failed", error="Network connection error during collection.")
                 run.status = "interrupted"
                 run.error = "Search stopped due to a network connection error. It will automatically restart when the app comes back up."
                 run.finished_at = utcnow()
                 db.commit()
                 return
+            run.sources_discovered = len(items)
+            run.sources_fetched = len(items)
             run.config = {**(run.config or {}), "pending_items": [item.model_dump(mode="json") for item in items]}
             flag_modified(run, "config")
+            col_status = "partially_completed" if (items and limitations) else "completed"
+            _stage_end(db, current_stage, status=col_status, output_count=len(items))
             _finish_stage(db, run, "collector")
+
         if "processor" not in (run.stages_completed or []):
             if _honor_run_control(db, run): return
             runtime.checkpoint("processor")
             raw = [SourceItem.model_validate(item) for item in (run.config or {}).get("pending_items") or []]
+            current_stage = _stage_start(db, run, "processor", input_count=len(raw))
             kept = [item for item in dedupe_items(raw) if within_window(item, window_start)]
             dropped_dated = len(raw) - len([item for item in raw if within_window(item, window_start)])
             if dropped_dated:
                 _limit(run, "window", f"{dropped_dated} dated items were outside the {window_hours}-hour window and were excluded. Undated items were kept and labeled.")
-            _store_sources(db, run, kept[:40])
+            stored_count = _store_sources(db, run, kept[:40])
+            run.sources_processed = stored_count
+            run.sources_rejected = max(0, len(raw) - stored_count)
             run.config = {key: value for key, value in (run.config or {}).items() if key != "pending_items"}
             flag_modified(run, "config")
+            _stage_end(db, current_stage, status="completed", output_count=stored_count, rejected_count=run.sources_rejected)
             _finish_stage(db, run, "processor")
+
         if "analyzer" not in (run.stages_completed or []):
             if _honor_run_control(db, run): return
             runtime.checkpoint("analyzer")
+            src_cnt = db.query(ResearchSource).filter(ResearchSource.run_id == run.id).count()
+            current_stage = _stage_start(db, run, "analyzer", input_count=src_cnt)
             _analyze(db, run, ctx, window_start)
+            sig_cnt = db.query(AudienceSignal).filter(AudienceSignal.run_id == run.id).count()
+            opp_cnt = db.query(ContentOpportunity).filter(ContentOpportunity.run_id == run.id).count()
+            run.insights_extracted = sig_cnt
+            run.opportunities_generated = opp_cnt
+            _stage_end(db, current_stage, status="completed", output_count=opp_cnt)
             _finish_stage(db, run, "analyzer")
+
         if "strategist" not in (run.stages_completed or []):
             if _honor_run_control(db, run): return
             runtime.checkpoint("strategist")
+            opp_cnt = db.query(ContentOpportunity).filter(ContentOpportunity.run_id == run.id).count()
+            current_stage = _stage_start(db, run, "strategist", input_count=opp_cnt)
             _strategize(db, run, ctx)
+            _stage_end(db, current_stage, status="completed", output_count=opp_cnt)
             _finish_stage(db, run, "strategist")
+
         if "synthesizer" not in (run.stages_completed or []):
             if _honor_run_control(db, run): return
             runtime.checkpoint("synthesizer")
+            current_stage = _stage_start(db, run, "synthesizer")
             _synthesize(db, run, ctx, window_hours)
+            _stage_end(db, current_stage, status="completed", output_count=1)
             _finish_stage(db, run, "synthesizer")
+
         if _honor_run_control(db, run): return
         source_count = db.query(ResearchSource).filter(ResearchSource.run_id == run.id).count()
         run.status = "completed" if source_count else "insufficient"
@@ -344,6 +418,12 @@ def execute_run(run_id: str, raise_on_error: bool = False) -> None:
         logger.info("research_completed run_id=%s status=%s sources=%s", run.id, run.status, source_count)
     except Exception as exc:
         db.rollback()
+        if current_stage is not None:
+            st = db.get(ResearchStageRecord, current_stage.id)
+            if st is not None:
+                st.status = "failed"
+                st.error = str(exc)
+                st.finished_at = utcnow()
         failed = db.get(ResearchRun, run_id)
         if failed is not None:
             failed.status = "interrupted" if _is_connection_error(exc) else "failed"
@@ -402,111 +482,40 @@ def _collect(ctx: dict, queries: list[str], window_start: datetime) -> tuple[lis
     return items, limitations
 
 
-def _store_sources(db: Session, run: ResearchRun, items: list[SourceItem]) -> None:
+def _store_sources(db: Session, run: ResearchRun, items: list[SourceItem]) -> int:
+    stored = 0
     for item in items:
-        db.add(
-            ResearchSource(
-                run_id=run.id,
-                workspace_id=run.workspace_id,
-                brand_id=run.brand_id,
-                source_key=item.source_key[:200],
-                title=item.title,
-                url=item.url[:2000],
-                normalized_url=normalize_url(item.url)[:2000],
-                domain=item.domain or domain_of(item.url),
-                published_at=item.published_at,
-                author=item.author,
-                excerpt=item.excerpt[:4000],
-                source_type=item.source_type,
-                date_precision=item.date_precision,
-                is_sample=item.is_sample,
-                fetch_status=item.fetch_status,
-                extra=item.extra,
+        try:
+            db.add(
+                ResearchSource(
+                    run_id=run.id,
+                    workspace_id=run.workspace_id,
+                    brand_id=run.brand_id,
+                    source_key=item.source_key[:200],
+                    title=item.title,
+                    url=item.url[:2000],
+                    normalized_url=normalize_url(item.url)[:2000],
+                    domain=(item.domain or domain_of(item.url))[:255],
+                    published_at=item.published_at,
+                    author=item.author[:300] if item.author else None,
+                    excerpt=item.excerpt[:4000],
+                    source_type=item.source_type[:32],
+                    date_precision=item.date_precision[:16],
+                    is_sample=item.is_sample,
+                    fetch_status=item.fetch_status[:32],
+                    extra=item.extra,
+                )
             )
-        )
+            stored += 1
+        except Exception:  # noqa: BLE001
+            continue
+    return stored
 
 
 def _analyze(db: Session, run: ResearchRun, ctx: dict, window_start: datetime) -> None:
-    sources = db.query(ResearchSource).filter(ResearchSource.run_id == run.id).all()
-    groups: list[list[ResearchSource]] = []
-    for source in sources:
-        placed = False
-        for group in groups:
-            if jaccard(group[0].title, source.title) >= 0.5:
-                group.append(source)
-                placed = True
-                break
-        if not placed:
-            groups.append([source])
-    ranked: list[tuple[float, list[ResearchSource], dict]] = []
-    for group in groups:
-        lead = max(group, key=lambda item: len(item.excerpt or ""))
-        scored = score_text(
-            f"{lead.title} {lead.excerpt}",
-            ctx,
-            lead.published_at,
-            lead.source_type,
-            window_start,
-        )
-        if scored["avoid_hits"] and scored["composite"] < 0.35:
-            continue
-        if scored["composite"] < 0.2 and not scored["pillar_hits"]:
-            continue
-        ranked.append((scored["composite"], group, scored))
-    ranked.sort(key=lambda item: item[0], reverse=True)
-    for _, group, scored in ranked[:8]:
-        lead = group[0]
-        pillar_name = scored["pillar_hits"][0] if scored["pillar_hits"] else None
-        pillar_id = next((pillar["id"] for pillar in ctx["pillars"] if pillar["name"] == pillar_name), None)
-        topic = lead.title if len(group) == 1 else f"{pillar_name or 'Industry'}: {lead.title}"
-        excerpts = []
-        evidence = []
-        for source in group:
-            quote = (source.excerpt or source.title).strip()
-            excerpts.append(quote[:280])
-            evidence.append(
-                {
-                    "kind": "excerpt",
-                    "source_id": source.id,
-                    "text": quote[:400],
-                    "url": source.url,
-                    "date_precision": source.date_precision,
-                }
-            )
-        why = (
-            f"Inference, not a source claim: {ctx['name']} covers {pillar_name or ctx['industry'] or 'this topic'}, "
-            f"so the team may be able to comment on this development. The source text is limited to the stored excerpt."
-        )
-        audience = (
-            f"Inference: {ctx['audience'] or 'the saved audience'} may care if this touches problems already listed on the brand profile"
-            f"{': ' + ctx['problems'] if ctx['problems'] else '.'}"
-        )
-        evidence.append({"kind": "inference", "text": why})
-        evidence.append({"kind": "inference", "text": audience})
-        explanation = "Supporting excerpt: " + " | ".join(f"\"{part}\"" for part in excerpts[:3])
-        components = scored["components"]
-        explanation_bits = [f"{name.replace('_', ' ')} {int(part['value'] * 100)}: {part['reason']}" for name, part in components.items()]
-        opportunity = ContentOpportunity(
-            run_id=run.id,
-            workspace_id=run.workspace_id,
-            brand_id=run.brand_id,
-            pillar_id=pillar_id,
-            topic=topic[:500],
-            explanation=explanation,
-            why_it_matters=why,
-            audience_reason=audience,
-            angles=[],
-            platforms=list(ctx["platforms"]),
-            suggested_format="educational" if "linkedin" in ctx["platforms"] else "industry_commentary",
-            scores=scored,
-            score_explanation=" ".join(explanation_bits),
-            evidence=evidence,
-            research_date=utcnow(),
-        )
-        db.add(opportunity)
-        db.flush()
-        for source in group:
-            db.add(OpportunitySource(opportunity_id=opportunity.id, source_id=source.id))
+    from app.services.missing_conversations import run_missing_conversation_analysis
+
+    run_missing_conversation_analysis(db, run, ctx, window_start, score_text)
 
 
 def _strategize(db: Session, run: ResearchRun, ctx: dict) -> None:

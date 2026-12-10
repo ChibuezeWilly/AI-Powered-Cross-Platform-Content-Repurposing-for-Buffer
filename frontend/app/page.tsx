@@ -1,44 +1,31 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useEffect, useState } from "react";
 import Shell from "@/components/Shell";
-import { api } from "@/lib/api";
+import { api, saveSession, token, Workspace } from "@/lib/api";
 
 type Brand = {
   id: string;
   name: string;
-  website: string;
   industry: string;
+  brand_type?: string;
+  is_demo?: boolean;
   business_description: string;
-  product_description: string;
-  target_audience: string[];
-  problems: string;
-  questions: string;
-  topics: string[];
-  pillars: { name: string; description: string }[];
-  tones: string[];
-  words_to_use: string[];
-  words_to_avoid: string[];
-  goals: string[];
-  platforms: string[];
-  time_window_hours: number;
-  rss_feeds: string[];
-  enable_hacker_news: boolean;
-  timezone: string;
-  cadence: { platform: string; weekday: number; hour: number; minute: number }[];
 };
 type Run = { id: string; status: string; progress: number; created_at: string };
+type Theme = { id: string; title: string; recurrence: string; coverage_status: string; signal_count: number };
+type Opportunity = { id: string; topic: string; coverage_status: string; confidence: string };
 
 export default function HomePage() {
   const [brands, setBrands] = useState<Brand[]>([]);
   const [runs, setRuns] = useState<Run[]>([]);
-  const [selectedBrand, setSelectedBrand] = useState<Brand | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [themes, setThemes] = useState<Theme[]>([]);
+  const [opportunities, setOpportunities] = useState<Opportunity[]>([]);
+  const [sourceCounts, setSourceCounts] = useState({ pub: 0, fp: 0, bc: 0 });
   const [loading, setLoading] = useState(true);
-  const [deleting, setDeleting] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
 
   async function loadWorkspace() {
     setLoading(true);
@@ -49,9 +36,26 @@ export default function HomePage() {
       ]);
       setBrands(brandData.brands);
       setRuns(runData.runs);
+      const active = brandData.brands[0];
+      if (active) {
+        const [th, op, src] = await Promise.all([
+          api<{ themes: Theme[] }>(`/api/v1/research/themes?brand_id=${encodeURIComponent(active.id)}`),
+          api<{ opportunities: Opportunity[] }>(`/api/v1/opportunities?brand_id=${encodeURIComponent(active.id)}`),
+          api<{ public_sources: unknown[]; first_party_sources: unknown[]; brand_content: unknown[] }>(
+            `/api/v1/sources?brand_id=${encodeURIComponent(active.id)}`
+          ),
+        ]);
+        setThemes(th.themes);
+        setOpportunities(op.opportunities);
+        setSourceCounts({
+          pub: src.public_sources.length,
+          fp: src.first_party_sources.length,
+          bc: src.brand_content.length,
+        });
+      }
       setError("");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load your workspace.");
+      setError(err instanceof Error ? err.message : "Could not load workspace.");
     } finally {
       setLoading(false);
     }
@@ -61,120 +65,134 @@ export default function HomePage() {
     void loadWorkspace();
   }, []);
 
-  async function deleteBrand() {
-    if (!selectedBrand) return;
-    setDeleting(true);
+  async function openBufferDemo() {
+    setBusy(true);
     setError("");
     try {
-      await api(`/api/v1/brands/${selectedBrand.id}`, { method: "DELETE" });
-      setBrands((current) => current.filter((brand) => brand.id !== selectedBrand.id));
-      setSelectedBrand(null);
-      setConfirmDelete(false);
-      setMessage("Brand deleted.");
+      const ws = await api<Workspace>("/api/v1/workspaces/demo-buffer", { method: "POST" });
+      if (token()) {
+        saveSession(token()!, ws.id);
+        window.location.reload();
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not delete this brand.");
-    } finally {
-      setDeleting(false);
+      setError(err instanceof Error ? err.message : "Could not open Buffer demo workspace.");
+      setBusy(false);
     }
   }
 
+  const activeBrand = brands[0] || null;
+  const latestRun = runs[0] || null;
+
   return (
-    <Shell title="Workspace">
+    <Shell title="Brand Radar Overview">
       {error ? <p className="error" role="alert">{error}</p> : null}
-      {message ? <p className="ok" role="status">{message}</p> : null}
-      <div className="grid two">
+
+      <section className="card stack">
+        <div className="row" style={{ justifyContent: "space-between" }}>
+          <div>
+            <div className="brand-mark">
+              {activeBrand?.is_demo ? "Buffer Demo Workspace" : "Active Brand Workspace"}
+            </div>
+            <h2 style={{ marginTop: 4 }}>{activeBrand ? activeBrand.name : "No brand configured yet"}</h2>
+            <p className="muted" style={{ margin: 0 }}>
+              {activeBrand
+                ? `${activeBrand.industry} · ${activeBrand.brand_type || "business"}`
+                : "Create your own brand workspace or load the Buffer demo workspace to explore the complete workflow."}
+            </p>
+          </div>
+          <div className="row">
+            <Link href="/research" className="primary">
+              Find Missing Conversations
+            </Link>
+            <button type="button" className="ghost" disabled={busy} onClick={openBufferDemo}>
+              {busy ? "Loading demo…" : "Open Buffer Demo"}
+            </button>
+          </div>
+        </div>
+
+        {activeBrand ? (
+          <p style={{ margin: 0 }}>{activeBrand.business_description}</p>
+        ) : (
+          <div className="actions">
+            <Link href="/brand" className="primary">Create Brand Profile</Link>
+          </div>
+        )}
+      </section>
+
+      <div className="pillar-grid" style={{ marginTop: 16 }}>
         <section className="card stack">
           <div className="row" style={{ justifyContent: "space-between" }}>
-            <h2>Brands</h2>
-            <Link className="ghost" href="/brand">Add brand</Link>
+            <h3>Latest Research</h3>
+            <span className="pill">{latestRun ? `${latestRun.status} · ${latestRun.progress}%` : "None yet"}</span>
           </div>
-          {loading ? <p className="muted">Loading brands…</p> : null}
-          {!loading && brands.length === 0 ? <p className="muted">Add a brand before research can run. The profile is what keeps drafts specific.</p> : null}
-          {brands.map((brand) => (
-            <button
-              key={brand.id}
-              type="button"
-              className="home-brand-button"
-              onClick={() => { setSelectedBrand(brand); setConfirmDelete(false); }}
-              aria-label={`Preview ${brand.name} brand`}
-            >
-              <strong>{brand.name}</strong>
-              <span className="muted"> · {brand.industry || "Industry not set"}</span>
-              <span className="home-brand-action">View profile →</span>
-            </button>
-          ))}
-        </section>
-        <section className="card stack">
-          <h2>Recent research</h2>
-          {runs.length === 0 ? <p className="muted">No runs yet. A run only keeps sources it actually retrieved.</p> : null}
-          {runs.map((run) => (
-            <p key={run.id}>
-              <a href={`/research/${run.id}`}>{run.status}</a>
-              <span className="muted"> · {run.progress}%</span>
+          {loading ? <p className="muted">Loading…</p> : null}
+          {latestRun ? (
+            <p className="muted" style={{ margin: 0 }}>
+              Started {new Date(latestRun.created_at).toLocaleString()} ·{" "}
+              <Link href={`/research/${latestRun.id}`}>Inspect run</Link>
             </p>
-          ))}
-          <a href="/research">Start research</a>
+          ) : (
+            <p className="muted" style={{ margin: 0 }}>No research run started yet for this brand.</p>
+          )}
+        </section>
+
+        <section className="card stack">
+          <div className="row" style={{ justifyContent: "space-between" }}>
+            <h3>Sources &amp; Brand Content</h3>
+            <Link href="/sources" className="ghost" style={{ padding: "2px 10px", fontSize: "0.85rem" }}>Manage</Link>
+          </div>
+          <p className="muted" style={{ margin: 0 }}>
+            {sourceCounts.pub} public source(s) · {sourceCounts.fp} private upload(s) · {sourceCounts.bc} existing brand item(s)
+          </p>
+        </section>
+
+        <section className="card stack">
+          <div className="row" style={{ justifyContent: "space-between" }}>
+            <h3>Missing Conversations</h3>
+            <Link href="/opportunities" className="ghost" style={{ padding: "2px 10px", fontSize: "0.85rem" }}>Explore</Link>
+          </div>
+          <p className="muted" style={{ margin: 0 }}>
+            {themes.length} audience theme(s) · {opportunities.length} opportunity(ies) identified
+          </p>
         </section>
       </div>
 
-      {selectedBrand ? (
-        <div className="brand-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelectedBrand(null); }}>
-          <section className="card brand-dialog" role="dialog" aria-modal="true" aria-labelledby="brand-dialog-title">
-            <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-start" }}>
-              <div>
-                <p className="brand-mark">Brand profile</p>
-                <h2 id="brand-dialog-title">{selectedBrand.name}</h2>
-                {selectedBrand.website ? <a href={selectedBrand.website} target="_blank" rel="noreferrer">{selectedBrand.website}</a> : null}
+      <div className="grid two" style={{ marginTop: 16 }}>
+        <section className="card stack">
+          <h2>Recent Audience Themes</h2>
+          {themes.length === 0 ? (
+            <p className="muted">Run research to extract audience signals and group recurring themes.</p>
+          ) : (
+            themes.slice(0, 5).map((t) => (
+              <div key={t.id} className="pillar-card stack">
+                <div className="row" style={{ justifyContent: "space-between" }}>
+                  <strong>{t.title}</strong>
+                  <span className="pill">{t.recurrence} · {t.signal_count} signal(s)</span>
+                </div>
+                <p className="muted" style={{ margin: 0, fontSize: "0.88rem" }}>
+                  Coverage: {t.coverage_status.replace(/_/g, " ")}
+                </p>
               </div>
-              <button className="preview-close" type="button" aria-label="Close brand preview" onClick={() => setSelectedBrand(null)}>×</button>
-            </div>
-            <div className="brand-dialog-content">
-              <PreviewField label="Industry">{selectedBrand.industry}</PreviewField>
-              <PreviewField label="What the business does">{selectedBrand.business_description}</PreviewField>
-              <PreviewField label="Product or service">{selectedBrand.product_description}</PreviewField>
-              <PreviewList label="Audience" items={selectedBrand.target_audience} />
-              <PreviewList label="Audience problems" items={(selectedBrand.problems || "").split(/\r?\n/).filter(Boolean)} />
-              <PreviewList label="Audience questions" items={(selectedBrand.questions || "").split(/\r?\n/).filter(Boolean)} />
-              <PreviewList label="Topics" items={selectedBrand.topics} />
-              <PreviewList label="Content pillars" items={selectedBrand.pillars.map((pillar) => `${pillar.name}${pillar.description ? ` — ${pillar.description}` : ""}`)} />
-              <PreviewList label="Preferred platforms" items={selectedBrand.platforms} />
-              <PreviewList label="Tone" items={selectedBrand.tones} />
-              <PreviewList label="Goals" items={selectedBrand.goals} />
-              <PreviewList label="Words to use" items={selectedBrand.words_to_use} />
-              <PreviewList label="Words to avoid" items={selectedBrand.words_to_avoid} />
-              <PreviewList label="RSS feeds" items={selectedBrand.rss_feeds} />
-              <PreviewField label="Research window">{`${selectedBrand.time_window_hours} hours`}</PreviewField>
-              <PreviewField label="Hacker News">{selectedBrand.enable_hacker_news ? "Included in research" : "Not included"}</PreviewField>
-              <PreviewField label="Timezone">{selectedBrand.timezone}</PreviewField>
-              <PreviewList label="Posting cadence" items={selectedBrand.cadence.map((item) => `${item.platform}: weekday ${item.weekday}, ${String(item.hour).padStart(2, "0")}:${String(item.minute).padStart(2, "0")}`)} />
-            </div>
-            {confirmDelete ? (
-              <div className="delete-confirm" role="alert">
-                <p>Delete “{selectedBrand.name}” and its saved brand profile? This cannot be undone.</p>
-                <div className="actions">
-                  <button className="ghost" type="button" onClick={() => setConfirmDelete(false)} disabled={deleting}>Cancel</button>
-                  <button className="warn" type="button" onClick={deleteBrand} disabled={deleting}>{deleting ? "Deleting…" : "Confirm delete"}</button>
+            ))
+          )}
+        </section>
+
+        <section className="card stack">
+          <h2>Top Opportunities</h2>
+          {opportunities.length === 0 ? (
+            <p className="muted">Opportunities appear here once audience conversations are compared with your brand.</p>
+          ) : (
+            opportunities.slice(0, 5).map((o) => (
+              <div key={o.id} className="pillar-card stack">
+                <div className="row" style={{ justifyContent: "space-between" }}>
+                  <Link href="/opportunities"><strong>{o.topic}</strong></Link>
+                  <span className="pill">{o.coverage_status.replace(/_/g, " ")}</span>
                 </div>
               </div>
-            ) : null}
-            <div className="brand-actions">
-              <button className="ghost" type="button" onClick={() => setSelectedBrand(null)}>Close</button>
-              <Link className="primary inline-flex items-center no-underline" href={`/brand?id=${encodeURIComponent(selectedBrand.id)}`}>Edit brand</Link>
-              <button className="warn" type="button" onClick={() => setConfirmDelete(true)}>Delete brand</button>
-            </div>
-          </section>
-        </div>
-      ) : null}
+            ))
+          )}
+        </section>
+      </div>
     </Shell>
   );
-}
-
-function PreviewField({ label, children }: { label: string; children: React.ReactNode }) {
-  if (!children) return null;
-  return <section className="preview-field"><h3>{label}</h3><p>{children}</p></section>;
-}
-
-function PreviewList({ label, items }: { label: string; items: string[] }) {
-  if (!items.length) return null;
-  return <section className="preview-field"><h3>{label}</h3><ul>{items.map((item, index) => <li key={`${item}-${index}`}>{item}</li>)}</ul></section>;
 }

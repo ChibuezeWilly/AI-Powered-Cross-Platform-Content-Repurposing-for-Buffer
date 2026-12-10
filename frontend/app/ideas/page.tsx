@@ -115,6 +115,11 @@ export default function IdeasPage() {
 
   return (
     <Shell title="Post Ideas & Drafts">
+      <div className="page-explainer">
+        These are draft posts created from researched opportunities. Read the reason and sources, edit the post, then choose
+        <strong> Approve for Buffer</strong> when it is ready. Approval does not publish it; it marks the draft as ready to send.
+        Use <strong>Needs review</strong> to keep working on it, or archive ideas you no longer need.
+      </div>
       {error ? <p className="error">{error}</p> : null}
       {notice ? <p className="ok" role="status">{notice}</p> : null}
       <label htmlFor="brand">Brand</label>
@@ -130,7 +135,7 @@ export default function IdeasPage() {
         {brands.map((brand) => <option key={brand.id} value={brand.id}>{brand.name}</option>)}
       </select>
       <div className="stack" style={{ marginTop: 16 }}>
-        {ideas.length === 0 ? <p className="muted">Drafts appear here after you create them from a researched opportunity.</p> : null}
+        {ideas.length === 0 ? <p className="muted">No drafts for this brand yet. Go to Opportunities, choose a topic, and create a draft to start here.</p> : null}
         {ideas.map((idea) => (
           <IdeaCard
             key={idea.id}
@@ -173,7 +178,7 @@ function IdeaCard({
       <div className="row" style={{ justifyContent: "space-between" }}>
         <h2>{idea.title}</h2>
         <div>
-          <span className="pill">{idea.status}</span>
+          <span className="pill">{idea.status.replace(/_/g, " ")}</span>
           <span className="pill">{idea.platform}</span>
           <span className="pill">{idea.format}</span>
         </div>
@@ -221,7 +226,7 @@ function IdeaCard({
       {idea.sources.length > 0 ? (
         <div className="stack">
           <label>Research sources</label>
-          <ul>
+          <ul className="source-reference-list">
             {idea.sources.map((source) => (
               <li key={source.id}>
                 <a href={source.url} target="_blank" rel="noreferrer"><strong>{source.title}</strong></a>

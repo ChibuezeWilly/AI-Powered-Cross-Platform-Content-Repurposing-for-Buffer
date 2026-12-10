@@ -81,3 +81,19 @@ def set_active_brand(
     membership.active_brand_id = payload.brand_id
     db.commit()
     return {"active_brand_id": membership.active_brand_id}
+
+
+@router.post("/demo-buffer")
+def create_or_get_demo_buffer(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    from app.services.demo_seed import ensure_buffer_demo_workspace
+
+    ws = ensure_buffer_demo_workspace(db, user.id)
+    membership = (
+        db.query(Membership)
+        .filter(Membership.workspace_id == ws.id, Membership.user_id == user.id)
+        .one()
+    )
+    return workspace_out(ws, membership)

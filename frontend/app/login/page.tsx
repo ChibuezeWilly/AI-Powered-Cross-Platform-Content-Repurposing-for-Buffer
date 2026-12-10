@@ -6,6 +6,12 @@ import Image from "next/image";
 import { FormEvent, useEffect, useState } from "react";
 import { api, saveSession, token, Workspace } from "@/lib/api";
 
+function safeNextPath(): string {
+  if (typeof window === "undefined") return "/";
+  const next = new URLSearchParams(window.location.search).get("next") || "/";
+  return next.startsWith("/") && !next.startsWith("//") ? next : "/";
+}
+
 export default function LoginPage() {
   const router = useRouter();
   const [email, setEmail] = useState("");
@@ -23,14 +29,14 @@ export default function LoginPage() {
       saveSession(data.access_token);
       const me = await api<{ workspaces: Workspace[] }>("/api/v1/auth/me");
       if (me.workspaces[0]) saveSession(data.access_token, me.workspaces[0].id);
-      router.push("/");
+      router.push(safeNextPath());
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not sign in.");
     }
   }
 
   useEffect(() => {
-    if (token()) router.replace("/");
+    if (token()) router.replace(safeNextPath());
   }, [router]);
 
   return (
